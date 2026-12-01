@@ -29,7 +29,9 @@ MERGEABLE = Facts(
     mergeable=True,
     behind_by=0,
     branch_update_requested=False,
+    updated_by_steward=False,
 )
+CONFLICTING = replace(MERGEABLE, mergeable=False, updated_by_steward=True)
 NOTHING = Decision(Kind.NOTHING)
 
 
@@ -80,6 +82,44 @@ def test_not_known_mergeable_does_nothing(mergeable: bool | None) -> None:
     assert decide(replace(MERGEABLE, mergeable=mergeable)) == NOTHING
 
 
+@pytest.mark.parametrize("behind_by", [0, 2])
+@pytest.mark.parametrize("has_required_checks", [True, False])
+@pytest.mark.parametrize("verdict", [Verdict.GREEN, Verdict.PENDING])
+@pytest.mark.parametrize("update_type", [UpdateType.PATCH, UpdateType.MINOR])
+def test_a_conflict_on_a_branch_steward_updated_is_labelled_blocked(
+    update_type: UpdateType, verdict: Verdict, has_required_checks: bool, behind_by: int
+) -> None:
+    facts = replace(
+        CONFLICTING,
+        update_type=update_type,
+        verdict=verdict,
+        has_required_checks=has_required_checks,
+        behind_by=behind_by,
+    )
+    assert decide(facts) == Decision(Kind.LABEL, UPDATE_BLOCKED)
+
+
+@pytest.mark.parametrize("verdict", [Verdict.GREEN, Verdict.PENDING])
+def test_dependabot_rebases_a_conflict_on_a_branch_only_it_touched(verdict: Verdict) -> None:
+    assert decide(replace(CONFLICTING, updated_by_steward=False, verdict=verdict)) == NOTHING
+
+
+@pytest.mark.parametrize("verdict", [Verdict.GREEN, Verdict.PENDING])
+def test_unknown_mergeability_is_not_a_conflict(verdict: Verdict) -> None:
+    assert decide(replace(CONFLICTING, mergeable=None, verdict=verdict)) == NOTHING
+
+
+def test_a_conflict_changes_no_other_decision() -> None:
+    broken = Decision(Kind.LABEL, UPDATE_BROKEN)
+    assert decide(replace(CONFLICTING, verdict=Verdict.RED)) == broken
+    major = replace(CONFLICTING, update_type=UpdateType.MAJOR)
+    assert decide(major) == Decision(Kind.LABEL, MAJOR_READY)
+    assert decide(replace(major, verdict=Verdict.PENDING)) == NOTHING
+    assert decide(replace(CONFLICTING, pushes=PushTrust.UNKNOWN)) == NOTHING
+    assert decide(replace(CONFLICTING, open=False)) == NOTHING
+    assert decide(replace(CONFLICTING, authored_by_dependabot=False)) == NOTHING
+
+
 def test_behind_updates_the_branch() -> None:
     assert decide(replace(MERGEABLE, behind_by=2)) == Decision(Kind.UPDATE_BRANCH)
 
@@ -100,6 +140,7 @@ def test_behind_with_branch_update_already_requested_does_nothing() -> None:
         mergeable=st.none() | st.booleans(),
         behind_by=st.integers(min_value=0, max_value=50),
         branch_update_requested=st.booleans(),
+        updated_by_steward=st.booleans(),
     )
 )
 def test_merge_only_for_green_dependabot_minor_or_patch_with_required_checks(

@@ -178,6 +178,26 @@ async def test_stewards_own_branch_update_commit_does_not_block_the_merge() -> N
     assert (await _service(github).evaluate(REPO, 7)).kind is Kind.MERGE
 
 
+async def test_a_conflict_after_stewards_branch_update_is_labelled_blocked() -> None:
+    merge = Commit(author=STEWARD, message="Merge branch 'main' into dependabot/uv/httpx-0.28.1")
+    github = FakeGitHub(
+        pr=dependabot_pr(mergeable=False, labels=frozenset({"update-broken"})),
+        commits=[minor_commit(), merge],
+        checks=[],
+    )
+    await _service(github).evaluate(REPO, 7)
+    assert github.writes == [
+        ("add_label", 7, "update-blocked"),
+        ("remove_label", 7, "update-broken"),
+    ]
+
+
+async def test_a_conflict_on_dependabots_own_branch_is_left_to_dependabot() -> None:
+    github = FakeGitHub(pr=dependabot_pr(mergeable=False))
+    await _service(github).evaluate(REPO, 7)
+    assert github.writes == []
+
+
 async def test_already_merged_pr_does_nothing() -> None:
     github = FakeGitHub(pr=dependabot_pr(state="closed", mergeable=None))
     assert (await _service(github).evaluate(REPO, 7)).kind is Kind.NOTHING
