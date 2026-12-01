@@ -58,7 +58,7 @@ Making the App public is technically feasible. The flip itself is one setting in
 - **One PR with the parse size cap (threat 5).** [Sonnet 5: routine]
 - **The switch and the installation** (threat 6), done by hand by both owners: make the App public, then `Wal-014` installs it on `Personal-Progress-List` only. Then they add the ruleset with required checks there, without which Steward never merges.
 
-Not security, but still open from Wal-014/Personal-Progress-List#98: Steward prefers squash merges when a repository allows them (`github/client.py`, `merge_method`), and that repository uses merge commits. Either Steward follows the repository's preference or the repository disables squash there. This does not affect the model.
+Not security, but still open from Wal-014/Personal-Progress-List#98: Steward prefers squash merges when a repository allows them and the rules of the base branch do (`github/client.py`, `merge_methods` and `branch_rules`), and that repository uses merge commits. Either Steward follows the repository's preference or the repository disables squash there. This does not affect the model.
 
 Scale: the weekly sweep makes 1 + Σ(2 + repositories) subrequests and the free plan allows 50 per invocation. With standards limited to the owner (threat 3), other accounts add nothing to the sweep. The hub refresh adds nothing either if it reads only the owner (threat 2).
 

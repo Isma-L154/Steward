@@ -113,7 +113,7 @@ async def test_one_update_never_costs_more_than_its_allowance(
     github = GitHubDouble(labels, behind, conclusion, update)
     budget, service, _ = _parts(github)
     before = budget.left()
-    await service.evaluate(REPO, 7)
+    await service.attempt(REPO, 7)
     assert before - budget.left() <= MAX_CALLS_PER_UPDATE
 
 
@@ -121,7 +121,7 @@ async def test_the_allowance_is_not_larger_than_the_worst_case() -> None:
     github = GitHubDouble(MANAGED_LABELS, 0, "success", 202)
     budget, service, _ = _parts(github)
     before = budget.left()
-    await service.evaluate(REPO, 7)
+    await service.attempt(REPO, 7)
     assert github.merged == 1
     assert before - budget.left() == MAX_CALLS_PER_UPDATE
 
@@ -133,7 +133,7 @@ async def test_a_push_never_passes_the_subrequest_limit(
 ) -> None:
     github = GitHubDouble(labels, behind, conclusion, update)
     budget, service, client = _parts(github)
-    await Reevaluation(client, service.evaluate, FakeTurns(), budget.left).run(REPO)
+    await Reevaluation(client, service.attempt, FakeTurns(), budget.left).run(REPO)
     bot_login = 1  # read by the Durable Object, outside the budget
     assert github.calls + bot_login <= LIMIT
 

@@ -26,6 +26,14 @@ class Decision:
 
 
 @dataclass(frozen=True)
+class Attempt:
+    """What was decided, and whether GitHub merged the update or updated its branch."""
+
+    decision: Decision
+    moved: bool
+
+
+@dataclass(frozen=True)
 class Facts:
     authored_by_dependabot: bool
     pushes: PushTrust

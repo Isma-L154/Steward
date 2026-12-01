@@ -87,12 +87,12 @@ class FakeGitHub:
     mergeable_sequence: Sequence[bool | None] = ()
     writes: list[tuple[Any, ...]] = field(default_factory=list)
     pull_request_reads: int = 0
+    writes_at_last_read: int = 0
     open_numbers: Sequence[int] = ()
-    read_numbers: list[int] = field(default_factory=list)
 
     async def pull_request(self, repo: RepoRef, number: int) -> PullRequest:
         self.pull_request_reads += 1
-        self.read_numbers.append(number)
+        self.writes_at_last_read = len(self.writes)
         if self.judged and self.pr_once_judged is not None:
             return self.pr_once_judged
         if not self.mergeable_sequence:

@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 from workers import DurableObject, Response
 
 from steward.config import MissingConfig, load_config
-from steward.dependabot.reevaluation import Reevaluation
+from steward.dependabot.reevaluation import MAX_MOVES_PER_PUSH, Reevaluation
 from steward.dependabot.service import DependabotService
 from steward.github.api import GitHubApi
 from steward.github.app_auth import InstallationTokens, bot_login
@@ -68,13 +68,29 @@ class MergeQueue(DurableObject):
                 )
                 if path == "/evaluate-open":
                     turns = DurableObjectTurnMemory(self.ctx.storage)
-                    reevaluation = Reevaluation(github, service.evaluate, turns, budget.left)
-                    decisions = await reevaluation.run(repo)
-                    print(f"{repo.full_name}: re-evaluated {len(decisions)} open update(s)")
-                    return json_response({"evaluated": len(decisions)}, HTTPStatus.OK)
-                decision = await service.evaluate(repo, job["number"])
+                    reevaluation = Reevaluation(github, service.attempt, turns, budget.left)
+                    batch = await reevaluation.run(
+                        repo, job.get("visits_left"), job.get("moves_left", MAX_MOVES_PER_PUSH)
+                    )
+                    print(
+                        f"{repo.full_name}: re-evaluated {len(batch.attempts)} open update(s), "
+                        f"{batch.visits_left} left"
+                    )
+                    return json_response(
+                        {
+                            "evaluated": len(batch.attempts),
+                            "visits_left": batch.visits_left,
+                            "moves_left": batch.moves_left,
+                        },
+                        HTTPStatus.OK,
+                    )
+                attempt = await service.attempt(repo, job["number"])
         except GitHubError as error:
             print(f"{repo.full_name}#{job.get('number', 'open')}: {error}")
             return error_response("github_error", HTTPStatus.BAD_GATEWAY)
-        print(f"{repo.full_name}#{job['number']}: {decision.kind} {decision.label or ''}")
-        return json_response({"decision": decision.kind.value}, HTTPStatus.OK)
+        decision = attempt.decision
+        moved = " (done)" if attempt.moved else ""
+        print(f"{repo.full_name}#{job['number']}: {decision.kind} {decision.label or ''}{moved}")
+        return json_response(
+            {"decision": decision.kind.value, "moved": attempt.moved}, HTTPStatus.OK
+        )

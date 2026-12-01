@@ -3,6 +3,7 @@ from collections.abc import Awaitable, Callable
 from steward.dependabot.decision import (
     MANAGED_LABELS,
     UPDATE_BLOCKED,
+    Attempt,
     Decision,
     Facts,
     Kind,
@@ -22,6 +23,11 @@ def _judged_part(pr: PullRequest) -> tuple[str, str, str, bool]:
     return pr.base_ref, pr.head_sha, pr.state, pr.draft
 
 
+def _report(repo: RepoRef, pr: PullRequest, outcome: str, merged: bool = False) -> bool:
+    print(f"{repo.full_name}#{pr.number}: merge {outcome}")
+    return merged
+
+
 class DependabotService:
     def __init__(
         self,
@@ -36,14 +42,13 @@ class DependabotService:
         # Updating a branch adds a merge commit authored and pushed by this App's own bot.
         self._trusted_authors = frozenset({DEPENDABOT_LOGIN, own_login})
 
-    async def evaluate(self, repo: RepoRef, number: int) -> Decision:
+    async def attempt(self, repo: RepoRef, number: int) -> Attempt:
         pr = await self._read_pull_request(repo, number)
         if pr.author != DEPENDABOT_LOGIN:
-            return Decision(Kind.NOTHING)
+            return Attempt(Decision(Kind.NOTHING), moved=False)
         rules = await self._github.branch_rules(repo, pr.base_ref)
         decision = decide(await self._facts(repo, pr, rules.required_checks))
-        await self._apply(repo, pr, decision, rules)
-        return decision
+        return Attempt(decision, await self._apply(repo, pr, decision, rules))
 
     async def _read_pull_request(self, repo: RepoRef, number: int) -> PullRequest:
         # GitHub computes `mergeable` in the background; the first read often has none yet.
@@ -75,38 +80,41 @@ class DependabotService:
 
     async def _apply(
         self, repo: RepoRef, pr: PullRequest, decision: Decision, rules: BranchRules
-    ) -> None:
+    ) -> bool:
         if decision.kind is Kind.LABEL and decision.label is not None:
             if decision.label not in pr.labels:
                 await self._github.add_label(repo, pr.number, decision.label)
             await self._remove_managed_labels(repo, pr, keep=decision.label)
         elif decision.kind is Kind.MERGE:
-            outcome = await self._merge(repo, pr, rules)
-            print(f"{repo.full_name}#{pr.number}: merge {outcome}")
+            return await self._merge(repo, pr, rules)
         elif decision.kind is Kind.UPDATE_BRANCH:
-            await self._update_branch(repo, pr)
+            return await self._update_branch(repo, pr)
+        return False
 
-    async def _merge(self, repo: RepoRef, pr: PullRequest, rules: BranchRules) -> str:
+    async def _merge(self, repo: RepoRef, pr: PullRequest, rules: BranchRules) -> bool:
         methods = await self._github.merge_methods(repo)
         method = next((method for method in methods if method in rules.merge_methods), None)
         if method is None:
-            return "impossible: no method both the repository and the branch allow"
-        # The merge call pins the head commit but not the base, so an update retargeted since it
-        # was judged would merge into a branch whose rules were never read.
+            return _report(repo, pr, "impossible: no method the repository and the base allow")
+        # Stale whatever happens next: its checks are green.
+        await self._remove_managed_labels(repo, pr, keep=None)
+        # Last thing before approving: the merge call pins the head commit but not the base, so
+        # an update retargeted since it was judged would merge where nothing was checked.
         current = await self._github.pull_request(repo, pr.number)
         if _judged_part(current) != _judged_part(pr):
-            return "dropped: it changed while it was evaluated"
-        await self._remove_managed_labels(repo, pr, keep=None)
+            return _report(repo, pr, "dropped: it changed while it was evaluated")
         await self._github.approve(repo, pr.number, pr.head_sha)
-        merged = await self._github.merge(repo, pr.number, pr.head_sha, method)
-        return "done" if merged else "refused"
+        if await self._github.merge(repo, pr.number, pr.head_sha, method):
+            return _report(repo, pr, "done", merged=True)
+        return _report(repo, pr, "refused")
 
-    async def _update_branch(self, repo: RepoRef, pr: PullRequest) -> None:
+    async def _update_branch(self, repo: RepoRef, pr: PullRequest) -> bool:
         result = await self._github.update_branch(repo, pr.number, pr.head_sha)
         if result is BranchUpdate.UPDATED:
             await self._memory.remember(repo, pr.number, pr.head_sha)
         elif result is BranchUpdate.FORBIDDEN and UPDATE_BLOCKED not in pr.labels:
             await self._github.add_label(repo, pr.number, UPDATE_BLOCKED)
+        return result is BranchUpdate.UPDATED
 
     async def _remove_managed_labels(
         self, repo: RepoRef, pr: PullRequest, keep: str | None
