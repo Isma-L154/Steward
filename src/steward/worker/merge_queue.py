@@ -8,15 +8,18 @@ from urllib.parse import urlparse
 from workers import DurableObject, Response
 
 from steward.config import MissingConfig, load_config
+from steward.dependabot.reevaluation import Reevaluation
 from steward.dependabot.service import DependabotService
 from steward.github.api import GitHubApi
 from steward.github.app_auth import InstallationTokens, bot_login
+from steward.github.call_budget import CallBudget
 from steward.github.client import GitHubClient
 from steward.github.http import GitHubError
 from steward.github.models import RepoRef
 from steward.worker.branch_update_memory import DurableObjectBranchUpdateMemory
 from steward.worker.fetch_http import WorkersFetch
 from steward.worker.responses import error_response, json_response
+from steward.worker.turn_memory import DurableObjectTurnMemory
 from steward.worker.webcrypto import WebCryptoSigner
 
 
@@ -55,14 +58,18 @@ class MergeQueue(DurableObject):
                     self._own_login = await bot_login(
                         self._http, config.app_id, signer, int(time.time())
                     )
+                budget = CallBudget(self._http)
+                github = GitHubClient(GitHubApi(budget, self._tokens, job["installation_id"]))
                 service = DependabotService(
-                    GitHubClient(GitHubApi(self._http, self._tokens, job["installation_id"])),
+                    github,
                     DurableObjectBranchUpdateMemory(self.ctx.storage),
                     asyncio.sleep,
                     self._own_login,
                 )
                 if path == "/evaluate-open":
-                    decisions = await service.evaluate_open(repo)
+                    turns = DurableObjectTurnMemory(self.ctx.storage)
+                    reevaluation = Reevaluation(github, service.evaluate, turns, budget.left)
+                    decisions = await reevaluation.run(repo)
                     print(f"{repo.full_name}: re-evaluated {len(decisions)} open update(s)")
                     return json_response({"evaluated": len(decisions)}, HTTPStatus.OK)
                 decision = await service.evaluate(repo, job["number"])

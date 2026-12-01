@@ -208,25 +208,6 @@ async def test_major_into_another_base_is_only_labelled(base: str) -> None:
     assert github.writes == [("add_label", 7, "major-ready")]
 
 
-async def test_open_updates_are_all_evaluated() -> None:
-    github = FakeGitHub(open_numbers=[3, 5])
-    decisions = await _service(github).evaluate_open(REPO)
-    assert github.read_numbers == [3, 5]
-    assert [d.kind for d in decisions] == [Kind.MERGE, Kind.MERGE]
-
-
-async def test_at_most_three_open_updates_are_evaluated_per_push() -> None:
-    github = FakeGitHub(open_numbers=[1, 2, 3, 4, 5, 6])
-    assert len(await _service(github).evaluate_open(REPO)) == 3
-    assert github.read_numbers == [1, 2, 3]
-
-
-async def test_no_open_updates_evaluates_nothing() -> None:
-    github = FakeGitHub(open_numbers=[])
-    assert await _service(github).evaluate_open(REPO) == []
-    assert github.writes == []
-
-
 async def test_forbidden_branch_update_labels_the_pr_and_is_not_remembered() -> None:
     memory = FakeMemory()
     github = FakeGitHub(behind=3, update_result=BranchUpdate.FORBIDDEN)

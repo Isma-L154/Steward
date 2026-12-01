@@ -144,5 +144,16 @@ class FakeMemory:
         self.requested.add((repo.full_name, number, head_sha))
 
 
+@dataclass
+class FakeTurns:
+    number: int | None = None
+
+    async def last(self) -> int | None:
+        return self.number
+
+    async def remember(self, number: int) -> None:
+        self.number = number
+
+
 async def no_sleep(seconds: float) -> None:
     return None
