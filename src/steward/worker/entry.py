@@ -1,5 +1,6 @@
 import json
 import time
+from collections.abc import Sequence
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import urlparse
@@ -12,6 +13,8 @@ from steward.github.http import GitHubError
 from steward.github.models import Installation
 from steward.webhooks.events import (
     InvalidPayload,
+    PullRequestToEvaluate,
+    PushToBase,
     delivery_installation,
     installation_to_remove,
     is_acceptable_length,
@@ -20,6 +23,7 @@ from steward.webhooks.events import (
 )
 from steward.webhooks.signature import is_valid_signature
 from steward.worker.fetch_http import WorkersFetch
+from steward.worker.keep_alive import finish_even_if_the_client_leaves
 from steward.worker.responses import error_response, json_response
 from steward.worker.webcrypto import WebCryptoSigner
 from steward.worker.weekly_sweep import request_audit, run_weekly_sweep
@@ -81,8 +85,16 @@ class Default(WorkerEntrypoint):
             return error_response("invalid_payload", HTTPStatus.BAD_REQUEST)
         if removal is not None:
             return await self._uninstall(config, removal)
-        # Awaited, not deferred: an evaluation takes a few seconds, well inside GitHub's
-        # 10-second delivery timeout, and a deferred task could be cut off with the request.
+        if not pull_requests and not pushes:
+            return json_response({"queued": 0}, HTTPStatus.ACCEPTED)
+        # Awaited too, so an uncaught failure is still answered as one. It can outlast GitHub's
+        # 10-second timeout.
+        return await finish_even_if_the_client_leaves(self.ctx, self._run(pull_requests, pushes))
+
+    async def _run(
+        self, pull_requests: Sequence[PullRequestToEvaluate], pushes: Sequence[PushToBase]
+    ) -> Response:
+        # One call at a time, never at once: see #5.
         for pr in pull_requests:
             job = {
                 "installation_id": pr.installation_id,
