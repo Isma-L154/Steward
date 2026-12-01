@@ -133,7 +133,7 @@ async def test_a_push_never_passes_the_subrequest_limit(
 ) -> None:
     github = GitHubDouble(labels, behind, conclusion, update)
     budget, service, client = _parts(github)
-    await Reevaluation(client, service.evaluate, FakeTurns(), budget.left).run(REPO)
+    await Reevaluation(client, service.attempt, FakeTurns(), budget.left).run(REPO)
     bot_login = 1  # read by the Durable Object, outside the budget
     assert github.calls + bot_login <= LIMIT
 

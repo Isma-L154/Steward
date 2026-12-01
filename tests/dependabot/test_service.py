@@ -208,6 +208,23 @@ async def test_major_into_another_base_is_only_labelled(base: str) -> None:
     assert github.writes == [("add_label", 7, "major-ready")]
 
 
+@pytest.mark.parametrize(
+    ("github", "moved"),
+    [
+        (FakeGitHub(), True),
+        (FakeGitHub(merge_succeeds=False), False),
+        (FakeGitHub(behind=1), True),
+        (FakeGitHub(behind=1, update_result=BranchUpdate.NOT_NOW), False),
+        (FakeGitHub(behind=1, update_result=BranchUpdate.FORBIDDEN), False),
+        (FakeGitHub(commits=[major_commit()]), False),
+        (FakeGitHub(required=frozenset()), False),
+        (FakeGitHub(pr=dependabot_pr(author="someone")), False),
+    ],
+)
+async def test_an_attempt_moves_only_what_github_accepted(github: FakeGitHub, moved: bool) -> None:
+    assert (await _service(github).attempt(REPO, 7)).moved is moved
+
+
 async def test_forbidden_branch_update_labels_the_pr_and_is_not_remembered() -> None:
     memory = FakeMemory()
     github = FakeGitHub(behind=3, update_result=BranchUpdate.FORBIDDEN)

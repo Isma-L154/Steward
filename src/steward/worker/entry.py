@@ -96,6 +96,7 @@ class Default(WorkerEntrypoint):
     async def _run(
         self, pull_requests: Sequence[PullRequestToEvaluate], pushes: Sequence[PushToBase]
     ) -> Response:
+        started = time.time()
         # One call at a time, never at once: see #5.
         for pr in pull_requests:
             job = {
@@ -113,11 +114,13 @@ class Default(WorkerEntrypoint):
             if pushed.audit:
                 await request_audit(self.env, pushed.installation_id, pushed.repo)
             # After the audit, which a long push must not delay.
-            await continue_batches(*first, partial(self._reevaluate, pushed))
+            await continue_batches(
+                *first, partial(self._reevaluate, pushed), lambda: time.time() - started
+            )
         queued = len(pull_requests) + sum(1 + pushed.audit for pushed in pushes)
         return json_response({"queued": queued}, HTTPStatus.ACCEPTED)
 
-    async def _reevaluate(self, pushed: PushToBase, batch: dict[str, Any]) -> tuple[int, Any]:
+    async def _reevaluate(self, pushed: PushToBase, batch: dict[str, int]) -> tuple[int, Any]:
         job = {
             "installation_id": pushed.installation_id,
             "owner": pushed.repo.owner,

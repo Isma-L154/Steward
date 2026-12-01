@@ -1,7 +1,7 @@
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
-from steward.dependabot.decision import Decision, Kind
+from steward.dependabot.decision import Attempt
 from steward.dependabot.ports import OpenUpdates, TurnMemory
 from steward.github.models import RepoRef
 
@@ -9,15 +9,14 @@ from steward.github.models import RepoRef
 MAX_CALLS_PER_UPDATE = 18
 # Each move starts a CI run: moving every update after every merge would multiply them.
 MAX_MOVES_PER_PUSH = 3
-_MOVES = frozenset({Kind.MERGE, Kind.UPDATE_BRANCH})
 
 
 @dataclass(frozen=True)
 class Batch:
     """What one invocation could afford of a push, and what it leaves for the next one."""
 
-    decisions: list[Decision]
-    remaining: list[int]
+    attempts: list[Attempt]
+    visits_left: int
     moves_left: int
 
 
@@ -37,7 +36,7 @@ class Reevaluation:
     def __init__(
         self,
         github: OpenUpdates,
-        evaluate: Callable[[RepoRef, int], Awaitable[Decision]],
+        evaluate: Callable[[RepoRef, int], Awaitable[Attempt]],
         turns: TurnMemory,
         calls_left: Callable[[], int],
     ) -> None:
@@ -49,21 +48,21 @@ class Reevaluation:
     async def run(
         self,
         repo: RepoRef,
-        numbers: Sequence[int] | None = None,
+        visits_left: int | None = None,
         moves_left: int = MAX_MOVES_PER_PUSH,
     ) -> Batch:
-        """`numbers` are what an earlier batch of the same push left; without them, a new push."""
-        if numbers is None:
-            open_numbers = await self._github.open_dependabot_prs(repo)
-            numbers = in_turn(open_numbers, await self._turns.last())
-        remaining = list(numbers)
-        decisions: list[Decision] = []
+        """`visits_left` is what an earlier batch of the same push left; without it, a new push.
+        Batches go on from the stored turn, not from a list of their own, so pushes that overlap
+        share the work instead of repeating it."""
+        open_numbers = await self._github.open_dependabot_prs(repo)
+        pending = in_turn(open_numbers, await self._turns.last())[:visits_left]
+        attempts: list[Attempt] = []
         # A runtime limit would cut an evaluation halfway: approved, say, but not merged.
-        while remaining and moves_left > 0 and self._calls_left() >= MAX_CALLS_PER_UPDATE:
-            number = remaining.pop(0)
+        while pending and moves_left > 0 and self._calls_left() >= MAX_CALLS_PER_UPDATE:
+            number = pending.pop(0)
             # Before evaluating, so an update that always fails cannot hold the turn.
             await self._turns.remember(number)
-            decision = await self._evaluate(repo, number)
-            decisions.append(decision)
-            moves_left -= decision.kind in _MOVES
-        return Batch(decisions, remaining if moves_left > 0 else [], moves_left)
+            attempt = await self._evaluate(repo, number)
+            attempts.append(attempt)
+            moves_left -= attempt.moved
+        return Batch(attempts, len(pending) if moves_left > 0 else 0, moves_left)

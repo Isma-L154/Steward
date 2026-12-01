@@ -68,18 +68,18 @@ class MergeQueue(DurableObject):
                 )
                 if path == "/evaluate-open":
                     turns = DurableObjectTurnMemory(self.ctx.storage)
-                    reevaluation = Reevaluation(github, service.evaluate, turns, budget.left)
+                    reevaluation = Reevaluation(github, service.attempt, turns, budget.left)
                     batch = await reevaluation.run(
-                        repo, job.get("numbers"), job.get("moves_left", MAX_MOVES_PER_PUSH)
+                        repo, job.get("visits_left"), job.get("moves_left", MAX_MOVES_PER_PUSH)
                     )
                     print(
-                        f"{repo.full_name}: re-evaluated {len(batch.decisions)} open update(s), "
-                        f"{len(batch.remaining)} left"
+                        f"{repo.full_name}: re-evaluated {len(batch.attempts)} open update(s), "
+                        f"{batch.visits_left} left"
                     )
                     return json_response(
                         {
-                            "evaluated": len(batch.decisions),
-                            "remaining": batch.remaining,
+                            "evaluated": len(batch.attempts),
+                            "visits_left": batch.visits_left,
                             "moves_left": batch.moves_left,
                         },
                         HTTPStatus.OK,
