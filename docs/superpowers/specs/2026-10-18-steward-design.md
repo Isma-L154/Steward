@@ -61,12 +61,12 @@ These would make it a failure even if everything else works:
 
 1. Re-evaluate a pull request authored by `dependabot[bot]` when its checks complete or it is opened or updated.
 2. Classify the update as patch, minor or major from the version change Dependabot reports. A grouped update counts as major if any member is major.
-3. **Patch or minor**, all required checks successful, mergeable, and checks run against the current base branch → approve and merge. Everything a decision needs (required checks, behind or not) is read for the pull request's own base, never for `main` on its behalf. Use squash when the repository allows it, otherwise the repository's allowed method. **(builder's call, settled)**
+3. **Patch or minor**, all required checks successful, mergeable, and checks run against the current base branch → approve and merge. Everything a decision needs (required checks, behind or not) is read for the pull request's own base, never for `main` on its behalf. Use squash when both the repository and the rules of the base branch allow it, otherwise the first of merge and rebase they both allow; with none, nothing is approved or merged. Right before approving, the pull request is read again and dropped if its base, head, state or draft flag changed since it was judged. The merge call pins the head but cannot pin the base, so a retarget in the last instant, between that read and the merge, is still possible. **(builder's call, settled)**
 4. **Patch or minor with failing CI** → label `update-broken` and leave it.
 5. **Major with all checks successful** → label `major-ready`. **Major with failing checks** → label `major-broken`. Never approve or merge either.
 6. **One merge at a time per repository.** After one update merges, Dependabot rebases the others; each is re-evaluated when its checks complete again. The builder chooses the mechanism that guarantees a PR is never merged on checks run against an outdated base branch (a per-repository lock, refusing to merge unless the PR head is up to date with its base, or both).
 7. A base branch without required status checks never gets auto-merges. On the default branch it also shows up as a standards failure.
-8. Dependabot's `target-branch` is supported (added 2026-11-30): the base may be any branch. A push to the default branch or to `development`, `develop` or `dev` re-evaluates the repository's open updates (at most three, whatever their base). Updates into any other branch are judged the same way. **(builder's call, settled)**
+8. Dependabot's `target-branch` is supported (added 2026-11-30): the base may be any branch. A push to the default branch or to `development`, `develop` or `dev` re-evaluates the repository's open updates (at most two, the newest, whatever their base: a third could pass the 50 subrequests of the invocation). Updates into any other branch are judged the same way. **(builder's call, settled)**
 
 ### Standards module
 

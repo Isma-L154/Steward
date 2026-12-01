@@ -24,7 +24,7 @@
 
 ## What it does
 
-- **Merges safe updates by itself** — a Dependabot patch or minor update is approved and merged as soon as every check on it passes, using the repository's merge method (squash first).
+- **Merges safe updates by itself** — a Dependabot patch or minor update is approved and merged as soon as every check on it passes, using the first merge method both the repository and the rules of its base branch allow (squash first).
 - **Never merges a major** — a major update gets `major-ready` when CI passes or `major-broken` when it fails, and waits for you.
 - **Flags broken updates** — a patch or minor update with failing CI gets `update-broken`, and one whose branch GitHub will not let Steward update, or that anyone but Dependabot or Steward pushed to since Dependabot's latest force-push or branch creation, gets `update-blocked` and is never approved; both go away once it merges.
 - **One update at a time per repository** — evaluations for a repository run one after another, and an update behind its base branch (`main`, or the `target-branch` Dependabot is set to) gets its branch updated with it (once per head commit), so CI runs on the real combination before it merges.
@@ -54,7 +54,7 @@ flowchart LR
     HD --> S2[("🗄️ Durable Object storage<br/>health and report cache")]
 ```
 
-GitHub sends a `workflow_run` webhook when a CI run finishes. The Worker verifies its signature, keeps only pull requests on `dependabot/` branches, and hands each one to the `MergeQueue` Durable Object for its repository. That object holds a lock, so two updates are never merged onto the same branch without CI running in between. A push to the default branch, or to `development`, `develop` or `dev`, wakes up to three open updates, whatever their base: they may have fallen behind with no CI run left to do it.
+GitHub sends a `workflow_run` webhook when a CI run finishes. The Worker verifies its signature, keeps only pull requests on `dependabot/` branches, and hands each one to the `MergeQueue` Durable Object for its repository. That object holds a lock, so two updates are never merged onto the same branch without CI running in between. A push to the default branch, or to `development`, `develop` or `dev`, wakes the newest two open updates, whatever their base: they may have fallen behind with no CI run left to do it.
 
 The queue reads the pull request, its commits, the required checks (rulesets and classic branch protection) and every check run and commit status, then a pure decision table (`src/steward/dependabot/decision.py`) says what to do. The update type comes from the metadata block Dependabot writes into its commit message; anything missing or unknown counts as major.
 

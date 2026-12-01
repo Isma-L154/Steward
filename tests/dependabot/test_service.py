@@ -1,8 +1,11 @@
+from dataclasses import replace
+from typing import Any
+
 import pytest
 
 from steward.dependabot.decision import Decision, Kind
 from steward.dependabot.service import DependabotService
-from steward.github.models import BranchActivity, BranchPush, BranchUpdate, Commit
+from steward.github.models import BranchActivity, BranchPush, BranchUpdate, Commit, MergeMethod
 from tests.dependabot.fakes import (
     DEPENDABOT,
     REPO,
@@ -29,10 +32,58 @@ async def test_green_minor_is_approved_then_merged_with_the_head_sha() -> None:
     assert github.writes == [("approve", 7, "abc"), ("merge", 7, "abc", "squash")]
 
 
-async def test_merge_uses_the_repository_merge_method() -> None:
-    github = FakeGitHub(method="rebase")
+@pytest.mark.parametrize(
+    ("methods", "allowed", "used"),
+    [
+        (["squash", "merge", "rebase"], {"squash", "merge", "rebase"}, "squash"),
+        (["squash", "merge", "rebase"], {"merge"}, "merge"),
+        (["squash", "merge", "rebase"], {"rebase", "merge"}, "merge"),
+        (["merge"], {"squash", "merge"}, "merge"),
+        (["rebase"], {"squash", "merge", "rebase"}, "rebase"),
+    ],
+)
+async def test_merge_uses_a_method_both_the_repository_and_the_base_allow(
+    methods: list[MergeMethod], allowed: set[MergeMethod], used: str
+) -> None:
+    github = FakeGitHub(methods=methods, allowed_methods=frozenset(allowed))
     await _service(github).evaluate(REPO, 7)
-    assert github.writes[-1] == ("merge", 7, "abc", "rebase")
+    assert github.writes[-1] == ("merge", 7, "abc", used)
+
+
+@pytest.mark.parametrize(
+    ("methods", "allowed"), [(["squash"], {"merge"}), ([], {"merge"}), (["squash"], set())]
+)
+async def test_no_common_merge_method_touches_nothing(
+    methods: list[MergeMethod], allowed: set[MergeMethod]
+) -> None:
+    github = FakeGitHub(
+        pr=dependabot_pr(labels=frozenset({"update-broken"})),
+        methods=methods,
+        allowed_methods=frozenset(allowed),
+    )
+    await _service(github).evaluate(REPO, 7)
+    assert github.writes == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"base_ref": "release/1.x"}, {"head_sha": "def"}, {"state": "closed"}, {"draft": True}],
+)
+async def test_an_update_that_changed_after_being_judged_is_neither_approved_nor_merged(
+    change: dict[str, Any],
+) -> None:
+    pr = dependabot_pr(labels=frozenset({"update-broken"}))
+    github = FakeGitHub(pr=pr, pr_once_judged=replace(pr, **change))
+    await _service(github).evaluate(REPO, 7)
+    assert github.writes == [("remove_label", 7, "update-broken")]
+
+
+@pytest.mark.parametrize("change", [{"mergeable": None}, {"labels": frozenset({"other"})}])
+async def test_changes_that_do_not_matter_do_not_stop_the_merge(change: dict[str, Any]) -> None:
+    pr = dependabot_pr()
+    github = FakeGitHub(pr=pr, pr_once_judged=replace(pr, **change))
+    await _service(github).evaluate(REPO, 7)
+    assert github.writes == [("approve", 7, "abc"), ("merge", 7, "abc", "squash")]
 
 
 async def test_extra_commit_by_someone_else_blocks_everything() -> None:
@@ -143,7 +194,8 @@ async def test_unknown_mergeable_is_reread_three_times_then_nothing() -> None:
 async def test_mergeable_resolving_on_reread_merges() -> None:
     github = FakeGitHub(mergeable_sequence=[None, True])
     assert (await _service(github).evaluate(REPO, 7)).kind is Kind.MERGE
-    assert github.pull_request_reads == 2
+    # Two to learn `mergeable`, one right before approving.
+    assert github.pull_request_reads == 3
 
 
 async def test_failed_merge_call_is_reported_not_raised() -> None:
@@ -211,20 +263,33 @@ async def test_major_into_another_base_is_only_labelled(base: str) -> None:
 async def test_open_updates_are_all_evaluated() -> None:
     github = FakeGitHub(open_numbers=[3, 5])
     decisions = await _service(github).evaluate_open(REPO)
-    assert github.read_numbers == [3, 5]
+    # Each is read again right before approving.
+    assert github.read_numbers == [3, 3, 5, 5]
     assert [d.kind for d in decisions] == [Kind.MERGE, Kind.MERGE]
 
 
-async def test_at_most_three_open_updates_are_evaluated_per_push() -> None:
+async def test_at_most_two_open_updates_are_evaluated_per_push() -> None:
     github = FakeGitHub(open_numbers=[1, 2, 3, 4, 5, 6])
-    assert len(await _service(github).evaluate_open(REPO)) == 3
-    assert github.read_numbers == [1, 2, 3]
+    assert len(await _service(github).evaluate_open(REPO)) == 2
+    assert github.read_numbers == [1, 1, 2, 2]
 
 
 async def test_no_open_updates_evaluates_nothing() -> None:
     github = FakeGitHub(open_numbers=[])
     assert await _service(github).evaluate_open(REPO) == []
     assert github.writes == []
+
+
+async def test_nothing_stands_between_the_last_read_and_the_approval() -> None:
+    github = FakeGitHub(pr=dependabot_pr(labels=frozenset({"update-broken", "major-ready"})))
+    await _service(github).evaluate(REPO, 7)
+    assert [write[0] for write in github.writes] == [
+        "remove_label",
+        "remove_label",
+        "approve",
+        "merge",
+    ]
+    assert github.writes_at_last_read == 2
 
 
 async def test_forbidden_branch_update_labels_the_pr_and_is_not_remembered() -> None:

@@ -93,3 +93,12 @@ class Commit:
 
 
 type MergeMethod = Literal["squash", "merge", "rebase"]
+MERGE_METHODS: frozenset[MergeMethod] = frozenset({"squash", "merge", "rebase"})
+
+
+@dataclass(frozen=True)
+class BranchRules:
+    """What a branch's rules require of an update into it."""
+
+    required_checks: frozenset[str]
+    merge_methods: frozenset[MergeMethod]

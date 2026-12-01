@@ -12,12 +12,17 @@ from steward.dependabot.ports import BranchUpdateMemory, DependabotGitHub
 from steward.dependabot.pushes import push_trust
 from steward.dependabot.update_type import UpdateType, classify
 from steward.dependabot.verdict import ci_verdict
-from steward.github.models import DEPENDABOT_LOGIN, BranchUpdate, PullRequest, RepoRef
+from steward.github.models import DEPENDABOT_LOGIN, BranchRules, BranchUpdate, PullRequest, RepoRef
 
 _MERGEABLE_REREADS = 3
-# Each evaluation costs about a dozen GitHub calls; the free plan allows 50 per invocation.
-_MAX_OPEN_PER_PUSH = 3
+# An evaluation costs at most 19 GitHub calls and the free plan allows 50 per invocation: a third
+# one could be cut halfway, approved but not merged.
+_MAX_OPEN_PER_PUSH = 2
 _REREAD_DELAY_SECONDS = 1.0
+
+
+def _judged_part(pr: PullRequest) -> tuple[str, str, str, bool]:
+    return pr.base_ref, pr.head_sha, pr.state, pr.draft
 
 
 class DependabotService:
@@ -38,8 +43,9 @@ class DependabotService:
         pr = await self._read_pull_request(repo, number)
         if pr.author != DEPENDABOT_LOGIN:
             return Decision(Kind.NOTHING)
-        decision = decide(await self._facts(repo, pr))
-        await self._apply(repo, pr, decision)
+        rules = await self._github.branch_rules(repo, pr.base_ref)
+        decision = decide(await self._facts(repo, pr, rules.required_checks))
+        await self._apply(repo, pr, decision, rules)
         return decision
 
     async def evaluate_open(self, repo: RepoRef) -> list[Decision]:
@@ -57,10 +63,9 @@ class DependabotService:
             pr = await self._github.pull_request(repo, number)
         return pr
 
-    async def _facts(self, repo: RepoRef, pr: PullRequest) -> Facts:
+    async def _facts(self, repo: RepoRef, pr: PullRequest, required: frozenset[str]) -> Facts:
         commits = await self._github.pull_request_commits(repo, pr.number)
         activity = await self._github.branch_activity(repo, pr.head_ref)
-        required = await self._github.required_checks(repo, pr.base_ref)
         results = await self._github.check_results(repo, pr.head_sha)
         return Facts(
             authored_by_dependabot=bool(commits)
@@ -76,19 +81,34 @@ class DependabotService:
             branch_update_requested=await self._memory.was_requested(repo, pr.number, pr.head_sha),
         )
 
-    async def _apply(self, repo: RepoRef, pr: PullRequest, decision: Decision) -> None:
+    async def _apply(
+        self, repo: RepoRef, pr: PullRequest, decision: Decision, rules: BranchRules
+    ) -> None:
         if decision.kind is Kind.LABEL and decision.label is not None:
             if decision.label not in pr.labels:
                 await self._github.add_label(repo, pr.number, decision.label)
             await self._remove_managed_labels(repo, pr, keep=decision.label)
         elif decision.kind is Kind.MERGE:
-            await self._remove_managed_labels(repo, pr, keep=None)
-            await self._github.approve(repo, pr.number, pr.head_sha)
-            method = await self._github.merge_method(repo)
-            merged = await self._github.merge(repo, pr.number, pr.head_sha, method)
-            print(f"{repo.full_name}#{pr.number}: merge {'done' if merged else 'refused'}")
+            outcome = await self._merge(repo, pr, rules)
+            print(f"{repo.full_name}#{pr.number}: merge {outcome}")
         elif decision.kind is Kind.UPDATE_BRANCH:
             await self._update_branch(repo, pr)
+
+    async def _merge(self, repo: RepoRef, pr: PullRequest, rules: BranchRules) -> str:
+        methods = await self._github.merge_methods(repo)
+        method = next((method for method in methods if method in rules.merge_methods), None)
+        if method is None:
+            return "impossible: no method the repository and the base allow"
+        # Stale whatever happens next: its checks are green.
+        await self._remove_managed_labels(repo, pr, keep=None)
+        # Last thing before approving: the merge call pins the head commit but not the base, so
+        # an update retargeted since it was judged would merge where nothing was checked.
+        current = await self._github.pull_request(repo, pr.number)
+        if _judged_part(current) != _judged_part(pr):
+            return "dropped: it changed while it was evaluated"
+        await self._github.approve(repo, pr.number, pr.head_sha)
+        merged = await self._github.merge(repo, pr.number, pr.head_sha, method)
+        return "done" if merged else "refused"
 
     async def _update_branch(self, repo: RepoRef, pr: PullRequest) -> None:
         result = await self._github.update_branch(repo, pr.number, pr.head_sha)
