@@ -15,7 +15,7 @@ from steward.dependabot.verdict import ci_verdict
 from steward.github.models import DEPENDABOT_LOGIN, BranchRules, BranchUpdate, PullRequest, RepoRef
 
 _MERGEABLE_REREADS = 3
-# An evaluation costs at most 19 GitHub calls and the free plan allows 50 per invocation: a third
+# An evaluation costs at most 20 GitHub calls and the free plan allows 50 per invocation: a third
 # one could be cut halfway, approved but not merged.
 _MAX_OPEN_PER_PUSH = 2
 _REREAD_DELAY_SECONDS = 1.0

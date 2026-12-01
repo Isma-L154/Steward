@@ -42,7 +42,14 @@ _STATUS_STATES = {
 }
 
 
-def _check_run_state(run: dict[str, Any]) -> CheckState:
+def _left_running(run: dict[str, Any]) -> bool:
+    """GitHub sometimes leaves a check that passed marked as running, for good."""
+    return run["status"] != "completed" and run["conclusion"] in _PASSING_CONCLUSIONS
+
+
+def _check_run_state(run: dict[str, Any], passed_suites: frozenset[int]) -> CheckState:
+    if _left_running(run) and (run.get("check_suite") or {}).get("id") in passed_suites:
+        return CheckState.SUCCESS
     if run["status"] != "completed":
         return CheckState.PENDING
     return CheckState.SUCCESS if run["conclusion"] in _PASSING_CONCLUSIONS else CheckState.FAILURE
@@ -138,10 +145,23 @@ class GitHubClient:
     async def check_results(self, repo: RepoRef, sha: str) -> list[CheckResult]:
         runs = await self._api.get(f"/repos/{repo.full_name}/commits/{sha}/check-runs{_PAGE}")
         statuses = await self._api.get(f"/repos/{repo.full_name}/commits/{sha}/status{_PAGE}")
-        return [CheckResult(run["name"], _check_run_state(run)) for run in runs["check_runs"]] + [
+        passed: frozenset[int] = frozenset()
+        if any(_left_running(run) for run in runs["check_runs"]):
+            passed = await self._passed_suites(repo, sha)
+        return [
+            CheckResult(run["name"], _check_run_state(run, passed)) for run in runs["check_runs"]
+        ] + [
             CheckResult(status["context"], _STATUS_STATES.get(status["state"], CheckState.FAILURE))
             for status in statuses["statuses"]
         ]
+
+    async def _passed_suites(self, repo: RepoRef, sha: str) -> frozenset[int]:
+        data = await self._api.get(f"/repos/{repo.full_name}/commits/{sha}/check-suites{_PAGE}")
+        return frozenset(
+            suite["id"]
+            for suite in data["check_suites"]
+            if suite["status"] == "completed" and suite["conclusion"] in _PASSING_CONCLUSIONS
+        )
 
     async def behind_by(self, repo: RepoRef, base_ref: str, head_sha: str) -> int:
         data = await self._api.get(
