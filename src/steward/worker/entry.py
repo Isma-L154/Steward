@@ -16,7 +16,7 @@ from steward.webhooks.events import (
     installation_to_remove,
     is_acceptable_length,
     pull_requests_to_evaluate,
-    pushes_to_default,
+    pushes_to_base,
 )
 from steward.webhooks.signature import is_valid_signature
 from steward.worker.fetch_http import WorkersFetch
@@ -76,7 +76,7 @@ class Default(WorkerEntrypoint):
         try:
             removal = installation_to_remove(event, text, config.accounts)
             pull_requests = pull_requests_to_evaluate(event, text, config.accounts)
-            pushes = pushes_to_default(event, text, config.accounts)
+            pushes = pushes_to_base(event, text, config.accounts)
         except InvalidPayload:
             return error_response("invalid_payload", HTTPStatus.BAD_REQUEST)
         if removal is not None:
@@ -93,12 +93,13 @@ class Default(WorkerEntrypoint):
             await self.env.MERGE_QUEUE.getByName(pr.repo.full_name).fetch(
                 "https://queue/evaluate", method="POST", body=json.dumps(job)
             )
-        # A push to main is also when other open updates fall behind it.
+        # A push to a base branch is also when other open updates fall behind it.
         for pushed in pushes:
             job = {
                 "installation_id": pushed.installation_id,
                 "owner": pushed.repo.owner,
                 "name": pushed.repo.name,
+                "branch": pushed.branch,
             }
             await self.env.MERGE_QUEUE.getByName(pushed.repo.full_name).fetch(
                 "https://queue/evaluate-open", method="POST", body=json.dumps(job)

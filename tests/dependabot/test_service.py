@@ -1,3 +1,5 @@
+import pytest
+
 from steward.dependabot.decision import Decision, Kind
 from steward.dependabot.service import DependabotService
 from steward.github.models import BranchActivity, BranchPush, BranchUpdate, Commit
@@ -156,22 +158,78 @@ async def test_no_required_checks_never_merges() -> None:
     assert github.writes == []
 
 
+NON_MAIN_BASES = pytest.mark.parametrize("base", ["development", "release/1.x"])
+
+
+@NON_MAIN_BASES
+async def test_green_minor_merges_into_its_own_base(base: str) -> None:
+    github = FakeGitHub(pr=dependabot_pr(base_ref=base))
+    assert (await _service(github).evaluate(REPO, 7)).kind is Kind.MERGE
+    assert github.writes == [("approve", 7, "abc"), ("merge", 7, "abc", "squash")]
+
+
+@NON_MAIN_BASES
+async def test_checks_required_on_another_branch_never_allow_a_merge(base: str) -> None:
+    github = FakeGitHub(
+        pr=dependabot_pr(base_ref=base), required=frozenset(), other_required=frozenset({"test"})
+    )
+    assert (await _service(github).evaluate(REPO, 7)).kind is Kind.NOTHING
+    assert github.writes == []
+
+
+@NON_MAIN_BASES
+async def test_check_required_only_on_the_base_must_have_reported(base: str) -> None:
+    github = FakeGitHub(
+        pr=dependabot_pr(base_ref=base),
+        required=frozenset({"test", "db"}),
+        other_required=frozenset({"test"}),
+    )
+    assert (await _service(github).evaluate(REPO, 7)).kind is Kind.NOTHING
+    assert github.writes == []
+
+
+@NON_MAIN_BASES
+async def test_behind_its_own_base_updates_the_branch(base: str) -> None:
+    github = FakeGitHub(pr=dependabot_pr(base_ref=base), behind=1)
+    assert (await _service(github).evaluate(REPO, 7)).kind is Kind.UPDATE_BRANCH
+    assert github.writes == [("update_branch", 7, "abc")]
+
+
+@NON_MAIN_BASES
+async def test_behind_another_branch_does_not_hold_the_merge(base: str) -> None:
+    github = FakeGitHub(pr=dependabot_pr(base_ref=base), other_behind=77)
+    assert (await _service(github).evaluate(REPO, 7)).kind is Kind.MERGE
+
+
+@NON_MAIN_BASES
+async def test_major_into_another_base_is_only_labelled(base: str) -> None:
+    github = FakeGitHub(pr=dependabot_pr(base_ref=base), commits=[major_commit()])
+    await _service(github).evaluate(REPO, 7)
+    assert github.writes == [("add_label", 7, "major-ready")]
+
+
+async def test_open_updates_are_listed_for_the_pushed_branch_only() -> None:
+    github = FakeGitHub(open_numbers=[3])
+    await _service(github).evaluate_open(REPO, "development")
+    assert github.listed_bases == ["development"]
+
+
 async def test_open_updates_are_all_evaluated() -> None:
     github = FakeGitHub(open_numbers=[3, 5])
-    decisions = await _service(github).evaluate_open(REPO)
+    decisions = await _service(github).evaluate_open(REPO, "main")
     assert github.read_numbers == [3, 5]
     assert [d.kind for d in decisions] == [Kind.MERGE, Kind.MERGE]
 
 
 async def test_at_most_three_open_updates_are_evaluated_per_push() -> None:
     github = FakeGitHub(open_numbers=[1, 2, 3, 4, 5, 6])
-    assert len(await _service(github).evaluate_open(REPO)) == 3
+    assert len(await _service(github).evaluate_open(REPO, "main")) == 3
     assert github.read_numbers == [1, 2, 3]
 
 
 async def test_no_open_updates_evaluates_nothing() -> None:
     github = FakeGitHub(open_numbers=[])
-    assert await _service(github).evaluate_open(REPO) == []
+    assert await _service(github).evaluate_open(REPO, "main") == []
     assert github.writes == []
 
 

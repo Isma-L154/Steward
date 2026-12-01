@@ -42,9 +42,9 @@ class DependabotService:
         await self._apply(repo, pr, decision)
         return decision
 
-    async def evaluate_open(self, repo: RepoRef) -> list[Decision]:
-        """After main moves, open updates may be behind it with no CI run left to wake them."""
-        numbers = await self._github.open_dependabot_prs(repo)
+    async def evaluate_open(self, repo: RepoRef, base: str) -> list[Decision]:
+        """After `base` moves, open updates may be behind it with no CI run left to wake them."""
+        numbers = await self._github.open_dependabot_prs(repo, base)
         return [await self.evaluate(repo, number) for number in numbers[:_MAX_OPEN_PER_PUSH]]
 
     async def _read_pull_request(self, repo: RepoRef, number: int) -> PullRequest:

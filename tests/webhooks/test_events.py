@@ -9,11 +9,11 @@ from steward.github.models import Installation, RepoRef
 from steward.webhooks.events import (
     InvalidPayload,
     PullRequestToEvaluate,
-    PushToDefault,
+    PushToBase,
     delivery_installation,
     installation_to_remove,
     pull_requests_to_evaluate,
-    pushes_to_default,
+    pushes_to_base,
 )
 
 ACCOUNTS = Accounts.parse("Isma-L154", "Wal-014")
@@ -89,45 +89,96 @@ def _push() -> dict[str, Any]:
 
 
 def test_push_to_the_default_branch_is_audited() -> None:
-    assert pushes_to_default("push", json.dumps(_push()), ACCOUNTS) == [
-        PushToDefault(installation_id=42, repo=RepoRef("Isma-L154", "nextsode"), audit=True)
+    assert pushes_to_base("push", json.dumps(_push()), ACCOUNTS) == [
+        PushToBase(42, RepoRef("Isma-L154", "nextsode"), "main", audit=True)
     ]
+
+
+@pytest.mark.parametrize("branch", ["development", "develop", "dev"])
+def test_push_to_a_development_branch_is_evaluated_but_never_audited(branch: str) -> None:
+    payload = _push()
+    payload["ref"] = f"refs/heads/{branch}"
+    assert pushes_to_base("push", json.dumps(payload), ACCOUNTS) == [
+        PushToBase(42, RepoRef("Isma-L154", "nextsode"), branch, audit=False)
+    ]
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "refs/heads/Development",
+        "refs/heads/development/x",
+        "refs/heads/feature/development",
+        "refs/heads/dependabot/uv/development/httpx-1.0",
+        "refs/tags/development",
+        "refs/tags/main",
+        "development",
+    ],
+)
+def test_refs_that_only_resemble_a_base_branch_are_ignored(ref: str) -> None:
+    payload = _push()
+    payload["ref"] = ref
+    assert pushes_to_base("push", json.dumps(payload), ACCOUNTS) == []
+
+
+def test_a_development_branch_that_is_the_default_is_audited() -> None:
+    payload = _push()
+    payload["ref"] = "refs/heads/development"
+    payload["repository"]["default_branch"] = "development"
+    assert pushes_to_base("push", json.dumps(payload), ACCOUNTS) == [
+        PushToBase(42, RepoRef("Isma-L154", "nextsode"), "development", audit=True)
+    ]
+
+
+@pytest.mark.parametrize("change", [{"archived": True}, {"topics": ["steward-ignore"]}])
+def test_push_to_development_in_an_unmanaged_repository_is_ignored(change: dict[str, Any]) -> None:
+    payload = _push()
+    payload["ref"] = "refs/heads/development"
+    payload["repository"] |= change
+    assert pushes_to_base("push", json.dumps(payload), ACCOUNTS) == []
+
+
+def test_push_to_development_from_an_unlisted_account_is_ignored() -> None:
+    payload = _push()
+    payload["ref"] = "refs/heads/development"
+    payload["repository"]["owner"]["login"] = "stranger"
+    assert pushes_to_base("push", json.dumps(payload), ACCOUNTS) == []
 
 
 def test_push_to_another_branch_is_not_audited() -> None:
     payload = _push()
     payload["ref"] = "refs/heads/feature/x"
-    assert pushes_to_default("push", json.dumps(payload), ACCOUNTS) == []
+    assert pushes_to_base("push", json.dumps(payload), ACCOUNTS) == []
 
 
 def test_push_to_an_ignored_repository_is_not_audited() -> None:
     payload = _push()
     payload["repository"]["topics"] = ["steward-ignore"]
-    assert pushes_to_default("push", json.dumps(payload), ACCOUNTS) == []
+    assert pushes_to_base("push", json.dumps(payload), ACCOUNTS) == []
 
 
 def test_push_to_an_archived_repository_is_not_audited() -> None:
     payload = _push()
     payload["repository"]["archived"] = True
-    assert pushes_to_default("push", json.dumps(payload), ACCOUNTS) == []
+    assert pushes_to_base("push", json.dumps(payload), ACCOUNTS) == []
 
 
 def test_push_without_topics_or_archived_is_audited() -> None:
     payload = _push()
     del payload["repository"]["topics"]
     del payload["repository"]["archived"]
-    assert len(pushes_to_default("push", json.dumps(payload), ACCOUNTS)) == 1
+    assert len(pushes_to_base("push", json.dumps(payload), ACCOUNTS)) == 1
 
 
 def test_push_without_default_branch_is_invalid() -> None:
     payload = _push()
     del payload["repository"]["default_branch"]
     with pytest.raises(InvalidPayload):
-        pushes_to_default("push", json.dumps(payload), ACCOUNTS)
+        pushes_to_base("push", json.dumps(payload), ACCOUNTS)
 
 
 def test_other_events_are_not_audited() -> None:
-    assert pushes_to_default("workflow_run", json.dumps(_payload()), ACCOUNTS) == []
+    assert pushes_to_base("workflow_run", json.dumps(_payload()), ACCOUNTS) == []
 
 
 def test_workflow_run_in_an_ignored_repository_yields_nothing() -> None:
@@ -151,7 +202,7 @@ def test_workflow_run_from_an_allowlisted_account_is_evaluated() -> None:
 def test_push_from_an_unlisted_account_is_ignored() -> None:
     payload = _push()
     payload["repository"]["owner"]["login"] = "stranger"
-    assert pushes_to_default("push", json.dumps(payload), ACCOUNTS) == []
+    assert pushes_to_base("push", json.dumps(payload), ACCOUNTS) == []
 
 
 def _installation(event_action: str, login: str | None) -> str:
@@ -196,8 +247,8 @@ def test_malformed_installation_event_is_invalid() -> None:
 def test_push_from_an_allowlisted_account_is_not_audited() -> None:
     payload = _push()
     payload["repository"]["owner"]["login"] = "Wal-014"
-    assert pushes_to_default("push", json.dumps(payload), ACCOUNTS) == [
-        PushToDefault(installation_id=42, repo=RepoRef("Wal-014", "nextsode"), audit=False)
+    assert pushes_to_base("push", json.dumps(payload), ACCOUNTS) == [
+        PushToBase(42, RepoRef("Wal-014", "nextsode"), "main", audit=False)
     ]
 
 

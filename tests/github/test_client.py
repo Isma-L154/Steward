@@ -311,7 +311,18 @@ async def test_open_dependabot_prs_keeps_only_dependabots(
             {"number": 7, "user": {"login": "dependabot[bot]"}},
         ],
     )
-    assert await client.open_dependabot_prs(REPO) == [5, 7]
+    assert await client.open_dependabot_prs(REPO, "main") == [5, 7]
+
+
+@pytest.mark.parametrize(
+    ("base", "encoded"), [("development", "development"), ("release/1&x", "release%2F1%26x")]
+)
+async def test_open_dependabot_prs_are_listed_by_base(
+    http: FakeHttp, client: GitHubClient, base: str, encoded: str
+) -> None:
+    http.on("GET", f"{BASE}/pulls", body=[])
+    await client.open_dependabot_prs(REPO, base)
+    assert http.requests[-1].query == f"state=open&base={encoded}&per_page=100"
 
 
 async def test_update_branch_reports_403_as_forbidden(http: FakeHttp, client: GitHubClient) -> None:
