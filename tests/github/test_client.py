@@ -197,6 +197,151 @@ async def test_check_runs_and_statuses_map_to_states(http: FakeHttp, client: Git
     ]
 
 
+_SUITES = f"{BASE}/commits/abc/check-suites"
+
+
+def _left_running(
+    http: FakeHttp, conclusion: str | None = "success", status: str = "in_progress"
+) -> None:
+    run = {
+        "name": "a",
+        "status": status,
+        "conclusion": conclusion,
+        "check_suite": {"id": 1},
+    }
+    http.on("GET", f"{BASE}/commits/abc/check-runs", body={"check_runs": [run]})
+    http.on("GET", f"{BASE}/commits/abc/status", body={"statuses": []})
+
+
+def _suite(suite_id: int, status: str, conclusion: str | None) -> dict[str, Any]:
+    return {"id": suite_id, "status": status, "conclusion": conclusion}
+
+
+async def _state(client: GitHubClient) -> CheckState:
+    [result] = await client.check_results(REPO, "abc")
+    return result.state
+
+
+@pytest.mark.parametrize("conclusion", ["success", "neutral", "skipped"])
+async def test_a_passing_run_left_running_in_a_finished_suite_passes(
+    http: FakeHttp, client: GitHubClient, conclusion: str
+) -> None:
+    _left_running(http, conclusion)
+    http.on("GET", _SUITES, body={"check_suites": [_suite(1, "completed", "success")]})
+    assert await _state(client) is CheckState.SUCCESS
+
+
+@pytest.mark.parametrize(
+    "suites",
+    [
+        [],
+        [_suite(1, "queued", None)],
+        [_suite(1, "in_progress", "success")],
+        [_suite(1, "completed", None)],
+        [_suite(1, "completed", "failure")],
+        [_suite(1, "completed", "cancelled")],
+        [_suite(2, "completed", "success")],
+        [_suite(1, "in_progress", None), _suite(2, "completed", "success")],
+    ],
+)
+async def test_a_run_left_running_waits_unless_its_own_suite_passed(
+    http: FakeHttp, client: GitHubClient, suites: list[dict[str, Any]]
+) -> None:
+    _left_running(http)
+    http.on("GET", _SUITES, body={"check_suites": suites})
+    assert await _state(client) is CheckState.PENDING
+
+
+@pytest.mark.parametrize("conclusion", [None, "failure", "cancelled", "timed_out"])
+async def test_a_run_without_a_passing_conclusion_waits_whatever_its_suite_says(
+    http: FakeHttp, client: GitHubClient, conclusion: str | None
+) -> None:
+    _left_running(http, conclusion)
+    http.on("GET", _SUITES, body={"check_suites": [_suite(1, "completed", "success")]})
+    assert await _state(client) is CheckState.PENDING
+
+
+async def test_a_run_left_running_that_names_no_suite_waits(
+    http: FakeHttp, client: GitHubClient
+) -> None:
+    run = {"name": "a", "status": "in_progress", "conclusion": "success"}
+    http.on("GET", f"{BASE}/commits/abc/check-runs", body={"check_runs": [run]})
+    http.on("GET", f"{BASE}/commits/abc/status", body={"statuses": []})
+    http.on("GET", _SUITES, body={"check_suites": [_suite(1, "completed", "success")]})
+    assert await _state(client) is CheckState.PENDING
+
+
+async def test_a_run_left_running_vouches_for_no_other_run_of_its_suite(
+    http: FakeHttp, client: GitHubClient
+) -> None:
+    def run(name: str, status: str, conclusion: str | None) -> dict[str, Any]:
+        return {
+            "name": name,
+            "status": status,
+            "conclusion": conclusion,
+            "check_suite": {"id": 1},
+        }
+
+    runs = [
+        run("left", "in_progress", "success"),
+        run("running", "in_progress", None),
+        run("failed", "completed", "failure"),
+        run("failing", "in_progress", "failure"),
+    ]
+    http.on("GET", f"{BASE}/commits/abc/check-runs", body={"check_runs": runs})
+    http.on("GET", f"{BASE}/commits/abc/status", body={"statuses": []})
+    http.on("GET", _SUITES, body={"check_suites": [_suite(1, "completed", "success")]})
+    assert await client.check_results(REPO, "abc") == [
+        CheckResult("left", CheckState.PENDING),
+        CheckResult("running", CheckState.PENDING),
+        CheckResult("failed", CheckState.FAILURE),
+        CheckResult("failing", CheckState.PENDING),
+    ]
+
+
+@pytest.mark.parametrize("status", ["queued", "requested", "waiting", "pending"])
+async def test_only_a_run_left_in_progress_can_count(
+    http: FakeHttp, client: GitHubClient, status: str
+) -> None:
+    _left_running(http, status=status)
+    http.on("GET", _SUITES, body={"check_suites": [_suite(1, "completed", "success")]})
+    assert await _state(client) is CheckState.PENDING
+
+
+@pytest.mark.parametrize(
+    ("other", "statuses", "asked"),
+    [
+        (("completed", "success"), ["success"], True),
+        (("completed", "success"), [], True),
+        (("completed", "failure"), ["success"], False),
+        (("in_progress", None), ["success"], False),
+        (("completed", "success"), ["pending"], False),
+        (("completed", "success"), ["failure"], False),
+    ],
+)
+async def test_the_suites_are_read_only_when_they_can_change_the_verdict(
+    http: FakeHttp,
+    client: GitHubClient,
+    other: tuple[str, str | None],
+    statuses: list[str],
+    asked: bool,
+) -> None:
+    left = {
+        "name": "left",
+        "status": "in_progress",
+        "conclusion": "success",
+        "check_suite": {"id": 1},
+    }
+    rest = {"name": "other", "status": other[0], "conclusion": other[1]}
+    http.on("GET", f"{BASE}/commits/abc/check-runs", body={"check_runs": [left, rest]})
+    body = {"statuses": [{"context": "s", "state": state} for state in statuses]}
+    http.on("GET", f"{BASE}/commits/abc/status", body=body)
+    http.on("GET", _SUITES, body={"check_suites": [_suite(1, "completed", "success")]})
+    results = await client.check_results(REPO, "abc")
+    assert results[0].state is (CheckState.SUCCESS if asked else CheckState.PENDING)
+    assert (_SUITES in [request.path for request in http.requests]) is asked
+
+
 async def test_behind_by(http: FakeHttp, client: GitHubClient) -> None:
     http.on("GET", f"{BASE}/compare/main...abc", body={"behind_by": 3, "ahead_by": 1})
     assert await client.behind_by(REPO, "main", "abc") == 3
