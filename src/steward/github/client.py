@@ -44,7 +44,7 @@ _STATUS_STATES = {
 
 def _left_running(run: dict[str, Any]) -> bool:
     """GitHub sometimes leaves a check that passed marked as running, for good."""
-    return run["status"] != "completed" and run["conclusion"] in _PASSING_CONCLUSIONS
+    return run["status"] == "in_progress" and run["conclusion"] in _PASSING_CONCLUSIONS
 
 
 def _check_run_state(run: dict[str, Any], passed_suites: frozenset[int]) -> CheckState:
@@ -145,15 +145,23 @@ class GitHubClient:
     async def check_results(self, repo: RepoRef, sha: str) -> list[CheckResult]:
         runs = await self._api.get(f"/repos/{repo.full_name}/commits/{sha}/check-runs{_PAGE}")
         statuses = await self._api.get(f"/repos/{repo.full_name}/commits/{sha}/status{_PAGE}")
-        passed: frozenset[int] = frozenset()
-        if any(_left_running(run) for run in runs["check_runs"]):
-            passed = await self._passed_suites(repo, sha)
-        return [
-            CheckResult(run["name"], _check_run_state(run, passed)) for run in runs["check_runs"]
-        ] + [
+        reported = [
             CheckResult(status["context"], _STATUS_STATES.get(status["state"], CheckState.FAILURE))
             for status in statuses["statuses"]
         ]
+        left = [run for run in runs["check_runs"] if _left_running(run)]
+        others = [run for run in runs["check_runs"] if not _left_running(run)]
+        passed: frozenset[int] = frozenset()
+        # Asked only when it can turn the verdict green: a failed call must not hide a red check.
+        if left and all(
+            state is CheckState.SUCCESS
+            for state in [_check_run_state(run, passed) for run in others]
+            + [result.state for result in reported]
+        ):
+            passed = await self._passed_suites(repo, sha)
+        return [
+            CheckResult(run["name"], _check_run_state(run, passed)) for run in runs["check_runs"]
+        ] + reported
 
     async def _passed_suites(self, repo: RepoRef, sha: str) -> frozenset[int]:
         data = await self._api.get(f"/repos/{repo.full_name}/commits/{sha}/check-suites{_PAGE}")
