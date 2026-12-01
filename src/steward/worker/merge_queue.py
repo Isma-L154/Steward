@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 from workers import DurableObject, Response
 
 from steward.config import MissingConfig, load_config
-from steward.dependabot.reevaluation import Reevaluation
+from steward.dependabot.reevaluation import MAX_MOVES_PER_PUSH, Reevaluation
 from steward.dependabot.service import DependabotService
 from steward.github.api import GitHubApi
 from steward.github.app_auth import InstallationTokens, bot_login
@@ -69,9 +69,21 @@ class MergeQueue(DurableObject):
                 if path == "/evaluate-open":
                     turns = DurableObjectTurnMemory(self.ctx.storage)
                     reevaluation = Reevaluation(github, service.evaluate, turns, budget.left)
-                    decisions = await reevaluation.run(repo)
-                    print(f"{repo.full_name}: re-evaluated {len(decisions)} open update(s)")
-                    return json_response({"evaluated": len(decisions)}, HTTPStatus.OK)
+                    batch = await reevaluation.run(
+                        repo, job.get("numbers"), job.get("moves_left", MAX_MOVES_PER_PUSH)
+                    )
+                    print(
+                        f"{repo.full_name}: re-evaluated {len(batch.decisions)} open update(s), "
+                        f"{len(batch.remaining)} left"
+                    )
+                    return json_response(
+                        {
+                            "evaluated": len(batch.decisions),
+                            "remaining": batch.remaining,
+                            "moves_left": batch.moves_left,
+                        },
+                        HTTPStatus.OK,
+                    )
                 decision = await service.evaluate(repo, job["number"])
         except GitHubError as error:
             print(f"{repo.full_name}#{job.get('number', 'open')}: {error}")
