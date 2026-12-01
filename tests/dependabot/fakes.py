@@ -1,8 +1,7 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from steward.github.http import GitHubError
 from steward.github.models import (
     BranchActivity,
     BranchPush,
@@ -11,7 +10,6 @@ from steward.github.models import (
     CheckState,
     Commit,
     MergeMethod,
-    OpenUpdate,
     PullRequest,
     RepoRef,
 )
@@ -82,27 +80,19 @@ class FakeGitHub:
     mergeable_sequence: Sequence[bool | None] = ()
     writes: list[tuple[Any, ...]] = field(default_factory=list)
     pull_request_reads: int = 0
-    # Pull requests GitHub answers with an error.
-    unreadable: frozenset[int] = frozenset()
     open_numbers: Sequence[int] = ()
-    # The base of each open update that does not target `main`.
-    open_bases: Mapping[int, str] = field(default_factory=dict)
     read_numbers: list[int] = field(default_factory=list)
 
     async def pull_request(self, repo: RepoRef, number: int) -> PullRequest:
         self.pull_request_reads += 1
         self.read_numbers.append(number)
-        if number in self.unreadable:
-            raise GitHubError(502, f"/pulls/{number}")
         if not self.mergeable_sequence:
             return self.pr
         index = min(self.pull_request_reads, len(self.mergeable_sequence)) - 1
         return replace(self.pr, mergeable=self.mergeable_sequence[index])
 
-    async def open_dependabot_prs(self, repo: RepoRef) -> list[OpenUpdate]:
-        return [
-            OpenUpdate(n, self.open_bases.get(n, "main"), frozenset()) for n in self.open_numbers
-        ]
+    async def open_dependabot_prs(self, repo: RepoRef) -> list[int]:
+        return list(self.open_numbers)
 
     async def pull_request_commits(self, repo: RepoRef, number: int) -> list[Commit]:
         return list(self.commits)

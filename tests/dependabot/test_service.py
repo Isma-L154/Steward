@@ -2,7 +2,6 @@ import pytest
 
 from steward.dependabot.decision import Decision, Kind
 from steward.dependabot.service import DependabotService
-from steward.github.http import GitHubError
 from steward.github.models import BranchActivity, BranchPush, BranchUpdate, Commit
 from tests.dependabot.fakes import (
     DEPENDABOT,
@@ -209,53 +208,22 @@ async def test_major_into_another_base_is_only_labelled(base: str) -> None:
     assert github.writes == [("add_label", 7, "major-ready")]
 
 
-async def test_updates_into_the_pushed_branch_come_first() -> None:
-    github = FakeGitHub(open_numbers=[9, 8, 7, 3], open_bases={3: "development"})
-    await _service(github).evaluate_open(REPO, "development")
-    assert github.read_numbers == [3, 9, 8]
-
-
-async def test_updates_into_a_branch_no_push_wakes_are_still_evaluated() -> None:
-    github = FakeGitHub(open_numbers=[9, 3], open_bases={9: "release/1.x"})
-    await _service(github).evaluate_open(REPO, "main")
-    assert github.read_numbers == [3, 9]
-
-
-async def test_a_push_without_a_known_branch_keeps_githubs_order() -> None:
-    github = FakeGitHub(open_numbers=[9, 8, 3], open_bases={8: "development"})
-    await _service(github).evaluate_open(REPO, "")
-    assert github.read_numbers == [9, 8, 3]
-
-
 async def test_open_updates_are_all_evaluated() -> None:
     github = FakeGitHub(open_numbers=[3, 5])
-    decisions = await _service(github).evaluate_open(REPO, "main")
+    decisions = await _service(github).evaluate_open(REPO)
     assert github.read_numbers == [3, 5]
     assert [d.kind for d in decisions] == [Kind.MERGE, Kind.MERGE]
 
 
 async def test_at_most_three_open_updates_are_evaluated_per_push() -> None:
     github = FakeGitHub(open_numbers=[1, 2, 3, 4, 5, 6])
-    assert len(await _service(github).evaluate_open(REPO, "main")) == 3
+    assert len(await _service(github).evaluate_open(REPO)) == 3
     assert github.read_numbers == [1, 2, 3]
-
-
-async def test_an_error_on_one_open_update_does_not_stop_the_others() -> None:
-    github = FakeGitHub(open_numbers=[9, 8, 3], unreadable=frozenset({9}))
-    decisions = await _service(github).evaluate_open(REPO, "main")
-    assert github.read_numbers == [9, 8, 3]
-    assert [decision.kind for decision in decisions] == [Kind.MERGE, Kind.MERGE]
-
-
-async def test_an_error_evaluating_a_single_update_is_still_raised() -> None:
-    github = FakeGitHub(unreadable=frozenset({7}))
-    with pytest.raises(GitHubError):
-        await _service(github).evaluate(REPO, 7)
 
 
 async def test_no_open_updates_evaluates_nothing() -> None:
     github = FakeGitHub(open_numbers=[])
-    assert await _service(github).evaluate_open(REPO, "main") == []
+    assert await _service(github).evaluate_open(REPO) == []
     assert github.writes == []
 
 

@@ -41,7 +41,6 @@ class PullRequestToEvaluate:
 class PushToBase:
     installation_id: int
     repo: RepoRef
-    branch: str
     # Standards are the owner's rules, and judge the default branch: other allowed accounts and
     # development branches get merges only.
     audit: bool
@@ -163,7 +162,6 @@ def pushes_to_base(event: str, body: str, accounts: Accounts) -> list[PushToBase
         PushToBase(
             parsed.installation.id,
             RepoRef(owner, repository.name),
-            branch,
             audit=is_default and accounts.is_owner(owner),
         )
     ]

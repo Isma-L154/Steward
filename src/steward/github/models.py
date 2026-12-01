@@ -72,13 +72,6 @@ class PullRequest:
 
 
 @dataclass(frozen=True)
-class OpenUpdate:
-    number: int
-    base_ref: str
-    labels: frozenset[str]
-
-
-@dataclass(frozen=True)
 class BranchPush:
     actor: str | None
     after: str

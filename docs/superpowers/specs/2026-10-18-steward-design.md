@@ -66,7 +66,7 @@ These would make it a failure even if everything else works:
 5. **Major with all checks successful** → label `major-ready`. **Major with failing checks** → label `major-broken`. Never approve or merge either.
 6. **One merge at a time per repository.** After one update merges, Dependabot rebases the others; each is re-evaluated when its checks complete again. The builder chooses the mechanism that guarantees a PR is never merged on checks run against an outdated base branch (a per-repository lock, refusing to merge unless the PR head is up to date with its base, or both).
 7. A base branch without required status checks never gets auto-merges. On the default branch it also shows up as a standards failure.
-8. Dependabot's `target-branch` is supported (added 2026-11-30): the base may be any branch. A push to the default branch or to `development`, `develop` or `dev` re-evaluates at most three open updates: the ones that target it first, with one turn kept for the other branches, and the ones already labelled for the owner last. Updates into any other branch are judged the same way. **(builder's call, settled)**
+8. Dependabot's `target-branch` is supported (added 2026-11-30): the base may be any branch. A push to the default branch or to `development`, `develop` or `dev` re-evaluates the repository's open updates (at most three, whatever their base). Updates into any other branch are judged the same way. **(builder's call, settled)**
 
 ### Standards module
 

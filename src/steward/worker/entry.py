@@ -99,7 +99,6 @@ class Default(WorkerEntrypoint):
                 "installation_id": pushed.installation_id,
                 "owner": pushed.repo.owner,
                 "name": pushed.repo.name,
-                "branch": pushed.branch,
             }
             await self.env.MERGE_QUEUE.getByName(pushed.repo.full_name).fetch(
                 "https://queue/evaluate-open", method="POST", body=json.dumps(job)

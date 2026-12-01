@@ -90,7 +90,7 @@ def _push() -> dict[str, Any]:
 
 def test_push_to_the_default_branch_is_audited() -> None:
     assert pushes_to_base("push", json.dumps(_push()), ACCOUNTS) == [
-        PushToBase(42, RepoRef("Isma-L154", "nextsode"), "main", audit=True)
+        PushToBase(42, RepoRef("Isma-L154", "nextsode"), audit=True)
     ]
 
 
@@ -99,7 +99,7 @@ def test_push_to_a_development_branch_is_evaluated_but_never_audited(branch: str
     payload = _push()
     payload["ref"] = f"refs/heads/{branch}"
     assert pushes_to_base("push", json.dumps(payload), ACCOUNTS) == [
-        PushToBase(42, RepoRef("Isma-L154", "nextsode"), branch, audit=False)
+        PushToBase(42, RepoRef("Isma-L154", "nextsode"), audit=False)
     ]
 
 
@@ -126,7 +126,7 @@ def test_a_development_branch_that_is_the_default_is_audited() -> None:
     payload["ref"] = "refs/heads/development"
     payload["repository"]["default_branch"] = "development"
     assert pushes_to_base("push", json.dumps(payload), ACCOUNTS) == [
-        PushToBase(42, RepoRef("Isma-L154", "nextsode"), "development", audit=True)
+        PushToBase(42, RepoRef("Isma-L154", "nextsode"), audit=True)
     ]
 
 
@@ -264,7 +264,7 @@ def test_push_from_an_allowlisted_account_is_not_audited() -> None:
     payload = _push()
     payload["repository"]["owner"]["login"] = "Wal-014"
     assert pushes_to_base("push", json.dumps(payload), ACCOUNTS) == [
-        PushToBase(42, RepoRef("Wal-014", "nextsode"), "main", audit=False)
+        PushToBase(42, RepoRef("Wal-014", "nextsode"), audit=False)
     ]
 
 
