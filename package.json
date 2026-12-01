@@ -10,6 +10,7 @@
     "workerd@1.20261113.1": true
   },
   "overrides": {
-    "undici": "7.30.1"
+    "undici": "7.30.1",
+    "ws": "8.23.0"
   }
 }
