@@ -25,13 +25,21 @@ RULE = {
 class GitHubDouble:
     """Answers like GitHub, over HTTP, with `mergeable` unknown until the last re-read."""
 
-    def __init__(self, labels: frozenset[str], behind: int, conclusion: str, update: int) -> None:
+    def __init__(
+        self,
+        labels: frozenset[str],
+        behind: int,
+        conclusion: str,
+        update: int,
+        status: str = "completed",
+    ) -> None:
         self.calls = 0
         self.merged = 0
         self._labels = labels
         commit = minor_commit()
         listed = {"author": {"login": commit.author}, "commit": {"message": commit.message}}
-        run = {"name": "test", "status": "completed", "conclusion": conclusion}
+        suite = {"id": 1, "status": "completed", "conclusion": conclusion}
+        run = {"name": "test", "status": status, "conclusion": conclusion, "check_suite": suite}
         bot = {"login": "dependabot[bot]"}
         created = {"actor": bot, "after": "abc", "activity_type": "branch_creation"}
         token = {"token": "t", "expires_at": "2099-01-01T00:00:00Z"}
@@ -44,6 +52,7 @@ class GitHubDouble:
             (lambda _, path: path.startswith("/rules/branches/"), (200, [RULE])),
             (lambda _, path: path.endswith("/required_status_checks"), (404, {})),
             (lambda _, path: path.endswith("/check-runs"), (200, {"check_runs": [run]})),
+            (lambda _, path: path.endswith("/check-suites"), (200, {"check_suites": [suite]})),
             (lambda _, path: path.endswith("/status"), (200, {"statuses": []})),
             (lambda _, path: path.startswith("/compare/"), (200, {"behind_by": behind})),
         ]
@@ -101,20 +110,27 @@ SITUATIONS = [(0, "success", 202), (1, "success", 202), (1, "success", 403), (0,
 
 
 @pytest.mark.parametrize("labels", LABELS, ids=lambda labels: "+".join(sorted(labels)) or "none")
+@pytest.mark.parametrize("status", ["completed", "in_progress"])
 @pytest.mark.parametrize(("behind", "conclusion", "update"), SITUATIONS)
 async def test_a_push_never_passes_the_subrequest_limit(
-    labels: frozenset[str], behind: int, conclusion: str, update: int
+    labels: frozenset[str], behind: int, conclusion: str, update: int, status: str
 ) -> None:
-    github = GitHubDouble(labels, behind, conclusion, update)
+    github = GitHubDouble(labels, behind, conclusion, update, status)
     await _service(github).evaluate_open(REPO)
     bot_login = 1  # read by the Durable Object, once per instance
     assert github.calls + bot_login <= LIMIT
 
 
 async def test_the_worst_case_is_the_one_the_cap_is_chosen_for() -> None:
-    github = GitHubDouble(MANAGED_LABELS, 0, "success", 202)
+    github = GitHubDouble(MANAGED_LABELS, 0, "success", 202, status="in_progress")
     await _service(github).evaluate_open(REPO)
     assert github.merged == 2
-    # Token, list, two updates at 19 calls each. A third one would not fit.
+    # Token, list, two updates at 20 calls each. A third one would not fit.
+    assert github.calls == 1 + 1 + 2 * 20
+    assert 1 + github.calls + 20 > LIMIT
+
+
+async def test_only_a_check_left_running_costs_the_extra_call() -> None:
+    github = GitHubDouble(MANAGED_LABELS, 0, "success", 202)
+    await _service(github).evaluate_open(REPO)
     assert github.calls == 1 + 1 + 2 * 19
-    assert 1 + github.calls + 19 > LIMIT
