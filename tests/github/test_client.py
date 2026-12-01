@@ -9,8 +9,10 @@ from steward.github.app_auth import InstallationTokens
 from steward.github.client import GitHubClient
 from steward.github.http import GitHubError
 from steward.github.models import (
+    MERGE_METHODS,
     BranchActivity,
     BranchPush,
+    BranchRules,
     BranchUpdate,
     CheckResult,
     CheckState,
@@ -131,7 +133,8 @@ async def test_required_checks_union_rulesets_and_classic_protection(
         f"{BASE}/branches/main/protection/required_status_checks",
         body={"contexts": ["semgrep"], "checks": [{"context": "worker", "app_id": 15368}]},
     )
-    assert await client.required_checks(REPO, "main") == {"lint", "test", "semgrep", "worker"}
+    rules = await client.branch_rules(REPO, "main")
+    assert rules.required_checks == {"lint", "test", "semgrep", "worker"}
 
 
 async def test_required_checks_tolerates_404_from_classic_protection(
@@ -144,7 +147,7 @@ async def test_required_checks_tolerates_404_from_classic_protection(
         404,
         {"message": "Not Found"},
     )
-    assert await client.required_checks(REPO, "main") == frozenset()
+    assert await client.branch_rules(REPO, "main") == BranchRules(frozenset(), MERGE_METHODS)
 
 
 async def test_check_runs_and_statuses_map_to_states(http: FakeHttp, client: GitHubClient) -> None:
@@ -200,28 +203,53 @@ async def test_behind_by(http: FakeHttp, client: GitHubClient) -> None:
 
 
 @pytest.mark.parametrize(
-    ("flags", "expected"),
+    ("settings", "expected"),
     [
+        ({}, ["squash", "merge", "rebase"]),
+        ({"allow_squash_merge": False}, ["merge", "rebase"]),
+        ({"allow_squash_merge": False, "allow_merge_commit": False}, ["rebase"]),
+        ({"allow_rebase_merge": False, "allow_merge_commit": False}, ["squash"]),
         (
-            {"allow_squash_merge": True, "allow_merge_commit": True, "allow_rebase_merge": True},
-            "squash",
+            {"allow_squash_merge": False, "allow_merge_commit": False, "allow_rebase_merge": False},
+            [],
         ),
-        (
-            {"allow_squash_merge": False, "allow_merge_commit": True, "allow_rebase_merge": True},
-            "merge",
-        ),
-        (
-            {"allow_squash_merge": False, "allow_merge_commit": False, "allow_rebase_merge": True},
-            "rebase",
-        ),
-        ({}, "squash"),
     ],
 )
-async def test_merge_method_prefers_squash_then_merge_then_rebase(
-    http: FakeHttp, client: GitHubClient, flags: dict[str, bool], expected: str
+async def test_merge_methods_prefer_squash_then_merge_then_rebase(
+    http: FakeHttp, client: GitHubClient, settings: dict[str, bool], expected: list[str]
 ) -> None:
-    http.on("GET", BASE, body={"name": "nextsode", **flags})
-    assert await client.merge_method(REPO) == expected
+    http.on("GET", BASE, body=settings)
+    assert await client.merge_methods(REPO) == expected
+
+
+def _pull_request_rule(*methods: str) -> dict[str, Any]:
+    return {"type": "pull_request", "parameters": {"allowed_merge_methods": list(methods)}}
+
+
+@pytest.mark.parametrize(
+    ("rules", "expected"),
+    [
+        ([], {"squash", "merge", "rebase"}),
+        ([{"type": "pull_request", "parameters": {}}], {"squash", "merge", "rebase"}),
+        ([_pull_request_rule("merge")], {"merge"}),
+        ([_pull_request_rule("merge", "squash"), _pull_request_rule("squash")], {"squash"}),
+        ([_pull_request_rule("merge"), _pull_request_rule("squash")], set()),
+        ([{"type": "pull_request"}], {"squash", "merge", "rebase"}),
+        (
+            [{"type": "pull_request", "parameters": {"allowed_merge_methods": None}}],
+            {"squash", "merge", "rebase"},
+        ),
+        ([{"type": "required_linear_history"}], {"squash", "rebase"}),
+        ([{"type": "deletion"}, {"type": "non_fast_forward"}], {"squash", "merge", "rebase"}),
+        ([_pull_request_rule("merge", "something-new")], {"merge"}),
+    ],
+)
+async def test_branch_rules_say_which_merge_methods_they_allow(
+    http: FakeHttp, client: GitHubClient, rules: list[dict[str, Any]], expected: set[str]
+) -> None:
+    http.on("GET", f"{BASE}/rules/branches/main", body=rules)
+    http.on("GET", f"{BASE}/branches/main/protection/required_status_checks", 404, {})
+    assert (await client.branch_rules(REPO, "main")).merge_methods == expected
 
 
 async def test_approve_sends_commit_and_event(http: FakeHttp, client: GitHubClient) -> None:

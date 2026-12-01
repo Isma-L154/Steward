@@ -3,8 +3,10 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from steward.github.models import (
+    MERGE_METHODS,
     BranchActivity,
     BranchPush,
+    BranchRules,
     BranchUpdate,
     CheckResult,
     CheckState,
@@ -73,7 +75,12 @@ class FakeGitHub:
     other_behind: int = 0
     checks: Sequence[CheckResult] = field(default_factory=lambda: [success("test")])
     behind: int = 0
-    method: MergeMethod = "squash"
+    # What the repository allows, and what the rules of the pull request's base allow.
+    methods: Sequence[MergeMethod] = ("squash", "merge", "rebase")
+    allowed_methods: frozenset[MergeMethod] = MERGE_METHODS
+    # What a read answers once the facts have been read, when it differs.
+    pr_once_judged: PullRequest | None = None
+    judged: bool = False
     merge_succeeds: bool = True
     update_result: BranchUpdate = BranchUpdate.UPDATED
     # Successive values of `mergeable` on each read; the last one repeats.
@@ -86,6 +93,8 @@ class FakeGitHub:
     async def pull_request(self, repo: RepoRef, number: int) -> PullRequest:
         self.pull_request_reads += 1
         self.read_numbers.append(number)
+        if self.judged and self.pr_once_judged is not None:
+            return self.pr_once_judged
         if not self.mergeable_sequence:
             return self.pr
         index = min(self.pull_request_reads, len(self.mergeable_sequence)) - 1
@@ -101,17 +110,20 @@ class FakeGitHub:
         self.activity_branches.append(branch)
         return self.activity
 
-    async def required_checks(self, repo: RepoRef, branch: str) -> frozenset[str]:
-        return self.required if branch == self.pr.base_ref else self.other_required
+    async def branch_rules(self, repo: RepoRef, branch: str) -> BranchRules:
+        if branch == self.pr.base_ref:
+            return BranchRules(self.required, self.allowed_methods)
+        return BranchRules(self.other_required, MERGE_METHODS)
 
     async def check_results(self, repo: RepoRef, sha: str) -> list[CheckResult]:
         return list(self.checks)
 
     async def behind_by(self, repo: RepoRef, base_ref: str, head_sha: str) -> int:
+        self.judged = True
         return self.behind if base_ref == self.pr.base_ref else self.other_behind
 
-    async def merge_method(self, repo: RepoRef) -> MergeMethod:
-        return self.method
+    async def merge_methods(self, repo: RepoRef) -> list[MergeMethod]:
+        return list(self.methods)
 
     async def approve(self, repo: RepoRef, number: int, sha: str) -> None:
         self.writes.append(("approve", number, sha))

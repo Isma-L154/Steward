@@ -6,7 +6,7 @@ from steward.github.models import RepoRef
 
 _MAX_OPEN_PER_PUSH = 3
 # The most GitHub calls one evaluation can make; a test measures it.
-MAX_CALLS_PER_UPDATE = 18
+MAX_CALLS_PER_UPDATE = 19
 
 
 def in_turn(numbers: Sequence[int], last: int | None) -> list[int]:

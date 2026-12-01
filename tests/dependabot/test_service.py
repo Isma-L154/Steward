@@ -1,8 +1,11 @@
+from dataclasses import replace
+from typing import Any
+
 import pytest
 
 from steward.dependabot.decision import Decision, Kind
 from steward.dependabot.service import DependabotService
-from steward.github.models import BranchActivity, BranchPush, BranchUpdate, Commit
+from steward.github.models import BranchActivity, BranchPush, BranchUpdate, Commit, MergeMethod
 from tests.dependabot.fakes import (
     DEPENDABOT,
     REPO,
@@ -29,10 +32,58 @@ async def test_green_minor_is_approved_then_merged_with_the_head_sha() -> None:
     assert github.writes == [("approve", 7, "abc"), ("merge", 7, "abc", "squash")]
 
 
-async def test_merge_uses_the_repository_merge_method() -> None:
-    github = FakeGitHub(method="rebase")
+@pytest.mark.parametrize(
+    ("methods", "allowed", "used"),
+    [
+        (["squash", "merge", "rebase"], {"squash", "merge", "rebase"}, "squash"),
+        (["squash", "merge", "rebase"], {"merge"}, "merge"),
+        (["squash", "merge", "rebase"], {"rebase", "merge"}, "merge"),
+        (["merge"], {"squash", "merge"}, "merge"),
+        (["rebase"], {"squash", "merge", "rebase"}, "rebase"),
+    ],
+)
+async def test_merge_uses_a_method_both_the_repository_and_the_base_allow(
+    methods: list[MergeMethod], allowed: set[MergeMethod], used: str
+) -> None:
+    github = FakeGitHub(methods=methods, allowed_methods=frozenset(allowed))
     await _service(github).evaluate(REPO, 7)
-    assert github.writes[-1] == ("merge", 7, "abc", "rebase")
+    assert github.writes[-1] == ("merge", 7, "abc", used)
+
+
+@pytest.mark.parametrize(
+    ("methods", "allowed"), [(["squash"], {"merge"}), ([], {"merge"}), (["squash"], set())]
+)
+async def test_no_common_merge_method_touches_nothing(
+    methods: list[MergeMethod], allowed: set[MergeMethod]
+) -> None:
+    github = FakeGitHub(
+        pr=dependabot_pr(labels=frozenset({"update-broken"})),
+        methods=methods,
+        allowed_methods=frozenset(allowed),
+    )
+    await _service(github).evaluate(REPO, 7)
+    assert github.writes == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"base_ref": "release/1.x"}, {"head_sha": "def"}, {"state": "closed"}, {"draft": True}],
+)
+async def test_an_update_that_changed_after_being_judged_is_not_touched(
+    change: dict[str, Any],
+) -> None:
+    pr = dependabot_pr(labels=frozenset({"update-broken"}))
+    github = FakeGitHub(pr=pr, pr_once_judged=replace(pr, **change))
+    await _service(github).evaluate(REPO, 7)
+    assert github.writes == []
+
+
+@pytest.mark.parametrize("change", [{"mergeable": None}, {"labels": frozenset({"other"})}])
+async def test_changes_that_do_not_matter_do_not_stop_the_merge(change: dict[str, Any]) -> None:
+    pr = dependabot_pr()
+    github = FakeGitHub(pr=pr, pr_once_judged=replace(pr, **change))
+    await _service(github).evaluate(REPO, 7)
+    assert github.writes == [("approve", 7, "abc"), ("merge", 7, "abc", "squash")]
 
 
 async def test_extra_commit_by_someone_else_blocks_everything() -> None:
@@ -143,7 +194,8 @@ async def test_unknown_mergeable_is_reread_three_times_then_nothing() -> None:
 async def test_mergeable_resolving_on_reread_merges() -> None:
     github = FakeGitHub(mergeable_sequence=[None, True])
     assert (await _service(github).evaluate(REPO, 7)).kind is Kind.MERGE
-    assert github.pull_request_reads == 2
+    # Two to learn `mergeable`, one right before merging.
+    assert github.pull_request_reads == 3
 
 
 async def test_failed_merge_call_is_reported_not_raised() -> None:
