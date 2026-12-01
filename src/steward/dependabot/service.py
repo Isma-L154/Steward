@@ -116,6 +116,8 @@ class DependabotService:
         result = await self._github.update_branch(repo, pr.number, pr.head_sha)
         if result is BranchUpdate.UPDATED:
             await self._memory.remember(repo, pr.number, pr.head_sha)
+            # Green and movable again: whatever a label said about it is no longer true.
+            await self._remove_managed_labels(repo, pr, keep=None)
         elif result is BranchUpdate.FORBIDDEN and UPDATE_BLOCKED not in pr.labels:
             await self._github.add_label(repo, pr.number, UPDATE_BLOCKED)
 

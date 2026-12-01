@@ -198,6 +198,25 @@ async def test_a_conflict_on_dependabots_own_branch_is_left_to_dependabot() -> N
     assert github.writes == []
 
 
+async def test_an_accepted_branch_update_clears_the_labels_it_made_stale() -> None:
+    labels = frozenset({"update-blocked", "update-broken", "dependencies"})
+    github = FakeGitHub(pr=dependabot_pr(labels=labels), behind=1)
+    await _service(github).evaluate(REPO, 7)
+    assert github.writes == [
+        ("update_branch", 7, "abc"),
+        ("remove_label", 7, "update-blocked"),
+        ("remove_label", 7, "update-broken"),
+    ]
+
+
+@pytest.mark.parametrize("result", [BranchUpdate.NOT_NOW, BranchUpdate.FORBIDDEN])
+async def test_a_refused_branch_update_keeps_the_labels(result: BranchUpdate) -> None:
+    labels = frozenset({"update-blocked", "update-broken"})
+    github = FakeGitHub(pr=dependabot_pr(labels=labels), behind=1, update_result=result)
+    await _service(github).evaluate(REPO, 7)
+    assert github.writes == [("update_branch", 7, "abc")]
+
+
 async def test_already_merged_pr_does_nothing() -> None:
     github = FakeGitHub(pr=dependabot_pr(state="closed", mergeable=None))
     assert (await _service(github).evaluate(REPO, 7)).kind is Kind.NOTHING
