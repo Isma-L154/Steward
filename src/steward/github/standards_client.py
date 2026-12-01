@@ -107,7 +107,7 @@ class StandardsClient:
                 and (text := _text(entry["object"])) is not None
             },
             paths=frozenset(item["path"] for item in tree["tree"] if item["type"] == "blob"),
-            required_checks=await self._rest.required_checks(repo, branch),
+            required_checks=(await self._rest.branch_rules(repo, branch)).required_checks,
             commits=[_commit(node, merged) for node in branch_ref["target"]["history"]["nodes"]],
         )
 

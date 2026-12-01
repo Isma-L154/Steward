@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
@@ -5,8 +6,10 @@ from urllib.parse import quote
 from steward.github.api import GitHubApi
 from steward.github.models import (
     DEPENDABOT_LOGIN,
+    MERGE_METHODS,
     BranchActivity,
     BranchPush,
+    BranchRules,
     BranchUpdate,
     CheckResult,
     CheckState,
@@ -25,6 +28,11 @@ _BRANCH_UPDATES = {
     HTTPStatus.UNPROCESSABLE_ENTITY: BranchUpdate.NOT_NOW,
     HTTPStatus.FORBIDDEN: BranchUpdate.FORBIDDEN,
 }
+_MERGE_SETTINGS: tuple[tuple[str, MergeMethod], ...] = (
+    ("allow_squash_merge", "squash"),
+    ("allow_merge_commit", "merge"),
+    ("allow_rebase_merge", "rebase"),
+)
 _PASSING_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
 _STATUS_STATES = {
     "success": CheckState.SUCCESS,
@@ -38,6 +46,17 @@ def _check_run_state(run: dict[str, Any]) -> CheckState:
     if run["status"] != "completed":
         return CheckState.PENDING
     return CheckState.SUCCESS if run["conclusion"] in _PASSING_CONCLUSIONS else CheckState.FAILURE
+
+
+def _allowed_merge_methods(rules: Sequence[dict[str, Any]]) -> frozenset[MergeMethod]:
+    allowed = MERGE_METHODS
+    for rule in rules:
+        if rule["type"] == "pull_request":
+            methods = (rule.get("parameters") or {}).get("allowed_merge_methods")
+            allowed &= MERGE_METHODS if methods is None else frozenset(methods)
+        elif rule["type"] == "required_linear_history":
+            allowed -= {"merge"}
+    return allowed
 
 
 class GitHubClient:
@@ -97,7 +116,7 @@ class GitHubClient:
         )
         return BranchActivity(pushes, complete=len(items) < _ACTIVITY_PAGE)
 
-    async def required_checks(self, repo: RepoRef, branch: str) -> frozenset[str]:
+    async def branch_rules(self, repo: RepoRef, branch: str) -> BranchRules:
         # Repositories may protect a branch with rulesets, classic protection, or both.
         rules = await self._api.get(f"/repos/{repo.full_name}/rules/branches/{quote(branch)}")
         names = {
@@ -114,7 +133,7 @@ class GitHubClient:
         if status == HTTPStatus.OK:
             names |= set(classic.get("contexts", []))
             names |= {check["context"] for check in classic.get("checks", [])}
-        return frozenset(names)
+        return BranchRules(frozenset(names), _allowed_merge_methods(rules))
 
     async def check_results(self, repo: RepoRef, sha: str) -> list[CheckResult]:
         runs = await self._api.get(f"/repos/{repo.full_name}/commits/{sha}/check-runs{_PAGE}")
@@ -130,13 +149,10 @@ class GitHubClient:
         )
         return int(data["behind_by"])
 
-    async def merge_method(self, repo: RepoRef) -> MergeMethod:
+    async def merge_methods(self, repo: RepoRef) -> list[MergeMethod]:
+        """The methods the repository allows, the preferred one first."""
         data = await self._api.get(f"/repos/{repo.full_name}")
-        if data.get("allow_squash_merge", True):
-            return "squash"
-        if data.get("allow_merge_commit", True):
-            return "merge"
-        return "rebase"
+        return [method for setting, method in _MERGE_SETTINGS if data.get(setting, True)]
 
     async def approve(self, repo: RepoRef, number: int, sha: str) -> None:
         await self._api.call(
