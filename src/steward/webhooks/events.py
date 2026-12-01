@@ -8,6 +8,10 @@ from steward.repos import is_managed
 
 MAX_BODY_BYTES = 1_048_576
 _DEPENDABOT_BRANCH_PREFIX = "dependabot/"
+_BRANCH_REF_PREFIX = "refs/heads/"
+# Besides the default branch, the ones Dependabot may target (`target-branch`). Named, not "any
+# branch": a payload cannot tell a base from a feature branch, and every wake-up costs a call.
+_DEVELOPMENT_BRANCHES = frozenset({"development", "develop", "dev"})
 
 
 class InvalidPayload(Exception):
@@ -34,10 +38,11 @@ class PullRequestToEvaluate:
 
 
 @dataclass(frozen=True)
-class PushToDefault:
+class PushToBase:
     installation_id: int
     repo: RepoRef
-    # Standards are the owner's rules: other allowed accounts get merges only.
+    # Standards are the owner's rules, and judge the default branch: other allowed accounts and
+    # development branches get merges only.
     audit: bool
 
 
@@ -100,6 +105,7 @@ class _Action(_Model):
 
 class _PushEvent(_Model):
     ref: str
+    deleted: bool = False
     installation: _Installation
     repository: _PushedRepository
 
@@ -132,8 +138,8 @@ def pull_requests_to_evaluate(
     ]
 
 
-def pushes_to_default(event: str, body: str, accounts: Accounts) -> list[PushToDefault]:
-    """The repository whose default branch just moved, or none for any other event."""
+def pushes_to_base(event: str, body: str, accounts: Accounts) -> list[PushToBase]:
+    """The default or development branch that just moved, or none for any other event."""
     if event != "push":
         return []
     try:
@@ -141,16 +147,22 @@ def pushes_to_default(event: str, body: str, accounts: Accounts) -> list[PushToD
     except ValidationError as error:
         raise InvalidPayload(str(error.error_count())) from error
     repository = parsed.repository
-    if parsed.ref != f"refs/heads/{repository.default_branch}" or not is_managed(
-        repository.archived, repository.topics
-    ):
+    if parsed.deleted or not parsed.ref.startswith(_BRANCH_REF_PREFIX):
+        return []
+    branch = parsed.ref.removeprefix(_BRANCH_REF_PREFIX)
+    is_default = branch == repository.default_branch
+    if not is_default and branch not in _DEVELOPMENT_BRANCHES:
+        return []
+    if not is_managed(repository.archived, repository.topics):
         return []
     if not accounts.may_act(repository.owner.login):
         return []
     owner = repository.owner.login
     return [
-        PushToDefault(
-            parsed.installation.id, RepoRef(owner, repository.name), accounts.is_owner(owner)
+        PushToBase(
+            parsed.installation.id,
+            RepoRef(owner, repository.name),
+            audit=is_default and accounts.is_owner(owner),
         )
     ]
 

@@ -124,6 +124,15 @@ def test_signed_push_to_main_queues_an_audit_and_a_dependabot_reevaluation() -> 
     assert response.json() == {"queued": 2}
 
 
+def test_signed_push_to_development_queues_a_reevaluation_but_no_audit() -> None:
+    payload = json.loads(PUSH_FIXTURE.read_text(encoding="utf-8"))
+    payload["ref"] = "refs/heads/development"
+    body = json.dumps(payload).encode()
+    response = _post(body, "push", _sign(body))
+    assert response.status_code == 202
+    assert response.json() == {"queued": 1}
+
+
 def test_signed_push_to_another_branch_queues_nothing() -> None:
     payload = json.loads(PUSH_FIXTURE.read_text(encoding="utf-8"))
     payload["ref"] = "refs/heads/feature/x"

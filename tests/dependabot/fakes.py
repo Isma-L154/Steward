@@ -68,6 +68,9 @@ class FakeGitHub:
     activity: BranchActivity = ONLY_DEPENDABOT
     activity_branches: list[str] = field(default_factory=list)
     required: frozenset[str] = frozenset({"test"})
+    # What every branch but the pull request's own base answers.
+    other_required: frozenset[str] = frozenset()
+    other_behind: int = 0
     checks: Sequence[CheckResult] = field(default_factory=lambda: [success("test")])
     behind: int = 0
     method: MergeMethod = "squash"
@@ -99,13 +102,13 @@ class FakeGitHub:
         return self.activity
 
     async def required_checks(self, repo: RepoRef, branch: str) -> frozenset[str]:
-        return self.required
+        return self.required if branch == self.pr.base_ref else self.other_required
 
     async def check_results(self, repo: RepoRef, sha: str) -> list[CheckResult]:
         return list(self.checks)
 
     async def behind_by(self, repo: RepoRef, base_ref: str, head_sha: str) -> int:
-        return self.behind
+        return self.behind if base_ref == self.pr.base_ref else self.other_behind
 
     async def merge_method(self, repo: RepoRef) -> MergeMethod:
         return self.method
