@@ -13,6 +13,7 @@ from steward.github.models import (
     Commit,
     InstalledRepo,
     MergeMethod,
+    OpenUpdate,
     PullRequest,
     RepoRef,
 )
@@ -70,10 +71,13 @@ class GitHubClient:
             labels=frozenset(label["name"] for label in data["labels"]),
         )
 
-    async def open_dependabot_prs(self, repo: RepoRef, base: str) -> list[int]:
-        query = f"state=open&base={quote(base, safe='')}&per_page=100"
-        pulls = await self._api.get(f"/repos/{repo.full_name}/pulls?{query}")
-        return [pull["number"] for pull in pulls if pull["user"]["login"] == DEPENDABOT_LOGIN]
+    async def open_dependabot_prs(self, repo: RepoRef) -> list[OpenUpdate]:
+        pulls = await self._api.get(f"/repos/{repo.full_name}/pulls?state=open&per_page=100")
+        return [
+            OpenUpdate(pull["number"], pull["base"]["ref"])
+            for pull in pulls
+            if pull["user"]["login"] == DEPENDABOT_LOGIN
+        ]
 
     async def pull_request_commits(self, repo: RepoRef, number: int) -> list[Commit]:
         data = await self._api.get(f"/repos/{repo.full_name}/pulls/{number}/commits{_PAGE}")

@@ -22,7 +22,7 @@ from steward.worker.webcrypto import WebCryptoSigner
 
 class MergeQueue(DurableObject):
     """One instance per repository: evaluations run one at a time, so two Dependabot updates
-    can never be merged onto the same `main` without CI running between them."""
+    can never be merged onto the same branch without CI running between them."""
 
     def __init__(self, ctx: Any, env: Any) -> None:
         super().__init__(ctx, env)
@@ -62,7 +62,8 @@ class MergeQueue(DurableObject):
                     self._own_login,
                 )
                 if path == "/evaluate-open":
-                    decisions = await service.evaluate_open(repo, job["branch"])
+                    # A Worker still on the previous version names no branch.
+                    decisions = await service.evaluate_open(repo, job.get("branch", ""))
                     print(f"{repo.full_name}: re-evaluated {len(decisions)} open update(s)")
                     return json_response({"evaluated": len(decisions)}, HTTPStatus.OK)
                 decision = await service.evaluate(repo, job["number"])

@@ -208,10 +208,22 @@ async def test_major_into_another_base_is_only_labelled(base: str) -> None:
     assert github.writes == [("add_label", 7, "major-ready")]
 
 
-async def test_open_updates_are_listed_for_the_pushed_branch_only() -> None:
-    github = FakeGitHub(open_numbers=[3])
+async def test_updates_into_the_pushed_branch_come_first() -> None:
+    github = FakeGitHub(open_numbers=[9, 8, 7, 3], open_bases={3: "development"})
     await _service(github).evaluate_open(REPO, "development")
-    assert github.listed_bases == ["development"]
+    assert github.read_numbers == [3, 9, 8]
+
+
+async def test_updates_into_a_branch_no_push_wakes_are_still_evaluated() -> None:
+    github = FakeGitHub(open_numbers=[9, 3], open_bases={9: "release/1.x"})
+    await _service(github).evaluate_open(REPO, "main")
+    assert github.read_numbers == [3, 9]
+
+
+async def test_a_push_without_a_known_branch_keeps_githubs_order() -> None:
+    github = FakeGitHub(open_numbers=[9, 8, 3], open_bases={8: "development"})
+    await _service(github).evaluate_open(REPO, "")
+    assert github.read_numbers == [9, 8, 3]
 
 
 async def test_open_updates_are_all_evaluated() -> None:

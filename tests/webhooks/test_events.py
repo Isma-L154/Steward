@@ -145,6 +145,22 @@ def test_push_to_development_from_an_unlisted_account_is_ignored() -> None:
     assert pushes_to_base("push", json.dumps(payload), ACCOUNTS) == []
 
 
+@pytest.mark.parametrize("branch", ["main", "development"])
+def test_deleting_a_base_branch_is_not_a_push_to_it(branch: str) -> None:
+    payload = _push()
+    payload["ref"] = f"refs/heads/{branch}"
+    payload["deleted"] = True
+    assert pushes_to_base("push", json.dumps(payload), ACCOUNTS) == []
+
+
+@pytest.mark.parametrize("deleted", ["false", 0, None])
+def test_deleted_is_never_coerced(deleted: object) -> None:
+    payload = _push()
+    payload["deleted"] = deleted
+    with pytest.raises(InvalidPayload):
+        pushes_to_base("push", json.dumps(payload), ACCOUNTS)
+
+
 def test_push_to_another_branch_is_not_audited() -> None:
     payload = _push()
     payload["ref"] = "refs/heads/feature/x"

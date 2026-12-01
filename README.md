@@ -54,7 +54,7 @@ flowchart LR
     HD --> S2[("🗄️ Durable Object storage<br/>health and report cache")]
 ```
 
-GitHub sends a `workflow_run` webhook when a CI run finishes. The Worker verifies its signature, keeps only pull requests on `dependabot/` branches, and hands each one to the `MergeQueue` Durable Object for its repository. That object holds a lock, so two updates are never merged onto the same branch without CI running in between. A push to the default branch, or to `development`, `develop` or `dev`, wakes the open updates that target it: they may have fallen behind with no CI run left to do it.
+GitHub sends a `workflow_run` webhook when a CI run finishes. The Worker verifies its signature, keeps only pull requests on `dependabot/` branches, and hands each one to the `MergeQueue` Durable Object for its repository. That object holds a lock, so two updates are never merged onto the same branch without CI running in between. A push to the default branch, or to `development`, `develop` or `dev`, wakes the open updates, the ones that target it first: they may have fallen behind with no CI run left to do it.
 
 The queue reads the pull request, its commits, the required checks (rulesets and classic branch protection) and every check run and commit status, then a pure decision table (`src/steward/dependabot/decision.py`) says what to do. The update type comes from the metadata block Dependabot writes into its commit message; anything missing or unknown counts as major.
 

@@ -106,6 +106,7 @@ class _Action(_Model):
 
 class _PushEvent(_Model):
     ref: str
+    deleted: bool = False
     installation: _Installation
     repository: _PushedRepository
 
@@ -147,7 +148,7 @@ def pushes_to_base(event: str, body: str, accounts: Accounts) -> list[PushToBase
     except ValidationError as error:
         raise InvalidPayload(str(error.error_count())) from error
     repository = parsed.repository
-    if not parsed.ref.startswith(_BRANCH_REF_PREFIX):
+    if parsed.deleted or not parsed.ref.startswith(_BRANCH_REF_PREFIX):
         return []
     branch = parsed.ref.removeprefix(_BRANCH_REF_PREFIX)
     is_default = branch == repository.default_branch
