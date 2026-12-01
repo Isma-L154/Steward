@@ -2,6 +2,7 @@ import pytest
 
 from steward.dependabot.decision import Decision, Kind
 from steward.dependabot.service import DependabotService
+from steward.github.http import GitHubError
 from steward.github.models import BranchActivity, BranchPush, BranchUpdate, Commit
 from tests.dependabot.fakes import (
     DEPENDABOT,
@@ -237,6 +238,19 @@ async def test_at_most_three_open_updates_are_evaluated_per_push() -> None:
     github = FakeGitHub(open_numbers=[1, 2, 3, 4, 5, 6])
     assert len(await _service(github).evaluate_open(REPO, "main")) == 3
     assert github.read_numbers == [1, 2, 3]
+
+
+async def test_an_error_on_one_open_update_does_not_stop_the_others() -> None:
+    github = FakeGitHub(open_numbers=[9, 8, 3], unreadable=frozenset({9}))
+    decisions = await _service(github).evaluate_open(REPO, "main")
+    assert github.read_numbers == [9, 8, 3]
+    assert [decision.kind for decision in decisions] == [Kind.MERGE, Kind.MERGE]
+
+
+async def test_an_error_evaluating_a_single_update_is_still_raised() -> None:
+    github = FakeGitHub(unreadable=frozenset({7}))
+    with pytest.raises(GitHubError):
+        await _service(github).evaluate(REPO, 7)
 
 
 async def test_no_open_updates_evaluates_nothing() -> None:

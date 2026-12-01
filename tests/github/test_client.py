@@ -307,14 +307,24 @@ async def test_open_dependabot_prs_keeps_only_dependabots(
         "GET",
         f"{BASE}/pulls",
         body=[
-            {"number": 5, "user": {"login": "dependabot[bot]"}, "base": {"ref": "main"}},
-            {"number": 6, "user": {"login": "Isma-L154"}, "base": {"ref": "main"}},
-            {"number": 7, "user": {"login": "dependabot[bot]"}, "base": {"ref": "development"}},
+            {
+                "number": 5,
+                "user": {"login": "dependabot[bot]"},
+                "base": {"ref": "main"},
+                "labels": [{"name": "major-ready"}],
+            },
+            {"number": 6, "user": {"login": "Isma-L154"}, "base": {"ref": "main"}, "labels": []},
+            {
+                "number": 7,
+                "user": {"login": "dependabot[bot]"},
+                "base": {"ref": "development"},
+                "labels": [],
+            },
         ],
     )
     assert await client.open_dependabot_prs(REPO) == [
-        OpenUpdate(5, "main"),
-        OpenUpdate(7, "development"),
+        OpenUpdate(5, "main", frozenset({"major-ready"})),
+        OpenUpdate(7, "development", frozenset()),
     ]
 
 

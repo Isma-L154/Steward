@@ -75,6 +75,7 @@ class PullRequest:
 class OpenUpdate:
     number: int
     base_ref: str
+    labels: frozenset[str]
 
 
 @dataclass(frozen=True)

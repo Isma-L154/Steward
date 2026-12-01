@@ -10,8 +10,10 @@ from steward.dependabot.decision import (
 )
 from steward.dependabot.ports import BranchUpdateMemory, DependabotGitHub
 from steward.dependabot.pushes import push_trust
+from steward.dependabot.turns import next_turns
 from steward.dependabot.update_type import UpdateType, classify
 from steward.dependabot.verdict import ci_verdict
+from steward.github.http import GitHubError
 from steward.github.models import DEPENDABOT_LOGIN, BranchUpdate, PullRequest, RepoRef
 
 _MERGEABLE_REREADS = 3
@@ -43,11 +45,15 @@ class DependabotService:
         return decision
 
     async def evaluate_open(self, repo: RepoRef, base: str) -> list[Decision]:
-        """After `base` moves, open updates may be behind it with no CI run left to wake them.
-        Its own go first; the rest follow, since a push to their base may wake nothing."""
+        """After `base` moves, open updates may be behind it with no CI run left to wake them."""
         updates = await self._github.open_dependabot_prs(repo)
-        updates.sort(key=lambda update: update.base_ref != base)
-        return [await self.evaluate(repo, update.number) for update in updates[:_MAX_OPEN_PER_PUSH]]
+        decisions = []
+        for update in next_turns(updates, base, _MAX_OPEN_PER_PUSH):
+            try:
+                decisions.append(await self.evaluate(repo, update.number))
+            except GitHubError as error:
+                print(f"{repo.full_name}#{update.number}: {error}")
+        return decisions
 
     async def _read_pull_request(self, repo: RepoRef, number: int) -> PullRequest:
         # GitHub computes `mergeable` in the background; the first read often has none yet.

@@ -74,7 +74,11 @@ class GitHubClient:
     async def open_dependabot_prs(self, repo: RepoRef) -> list[OpenUpdate]:
         pulls = await self._api.get(f"/repos/{repo.full_name}/pulls?state=open&per_page=100")
         return [
-            OpenUpdate(pull["number"], pull["base"]["ref"])
+            OpenUpdate(
+                pull["number"],
+                pull["base"]["ref"],
+                frozenset(label["name"] for label in pull["labels"]),
+            )
             for pull in pulls
             if pull["user"]["login"] == DEPENDABOT_LOGIN
         ]
