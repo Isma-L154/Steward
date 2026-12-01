@@ -7,12 +7,14 @@ from typing import Any
 import pytest
 
 from steward.dependabot.decision import MANAGED_LABELS
+from steward.dependabot.reevaluation import Reevaluation
 from steward.dependabot.service import DependabotService
 from steward.github.api import GitHubApi
 from steward.github.app_auth import InstallationTokens
 from steward.github.client import GitHubClient
 from steward.github.http import HttpResponse
-from tests.dependabot.fakes import REPO, STEWARD, FakeMemory, minor_commit, no_sleep
+from steward.github.models import RepoRef
+from tests.dependabot.fakes import REPO, STEWARD, FakeMemory, FakeTurns, minor_commit, no_sleep
 
 OPEN = [9, 8, 7]
 LIMIT = 50  # Workers Free: subrequests per invocation
@@ -95,12 +97,6 @@ class _Signer:
         return b"signature"
 
 
-def _service(github: GitHubDouble) -> DependabotService:
-    tokens = InstallationTokens(github, "1", _Signer(), lambda: 0.0)
-    client = GitHubClient(GitHubApi(github, tokens, 42))
-    return DependabotService(client, FakeMemory(), no_sleep, STEWARD)
-
-
 LABELS = [
     frozenset(chosen)
     for size in range(len(MANAGED_LABELS) + 1)
@@ -109,28 +105,39 @@ LABELS = [
 SITUATIONS = [(0, "success", 202), (1, "success", 202), (1, "success", 403), (0, "failure", 202)]
 
 
+async def _alarm(github: GitHubDouble) -> None:
+    """One run of the alarm after a push: it lists the open updates and evaluates one."""
+    tokens = InstallationTokens(github, "1", _Signer(), lambda: 0.0)
+    client = GitHubClient(GitHubApi(github, tokens, 42))
+    service = DependabotService(client, FakeMemory(), no_sleep, STEWARD)
+
+    async def attempt(repo: RepoRef, number: int) -> bool:
+        return (await service.attempt(repo, number)).moved
+
+    await Reevaluation(client, attempt, FakeTurns()).step(REPO, pushed=True)
+
+
 @pytest.mark.parametrize("labels", LABELS, ids=lambda labels: "+".join(sorted(labels)) or "none")
 @pytest.mark.parametrize("status", ["completed", "in_progress"])
 @pytest.mark.parametrize(("behind", "conclusion", "update"), SITUATIONS)
-async def test_a_push_never_passes_the_subrequest_limit(
+async def test_an_alarm_never_passes_the_subrequest_limit(
     labels: frozenset[str], behind: int, conclusion: str, update: int, status: str
 ) -> None:
     github = GitHubDouble(labels, behind, conclusion, update, status)
-    await _service(github).evaluate_open(REPO)
+    await _alarm(github)
     bot_login = 1  # read by the Durable Object, once per instance
     assert github.calls + bot_login <= LIMIT
 
 
-async def test_the_worst_case_is_the_one_the_cap_is_chosen_for() -> None:
+async def test_the_worst_case_of_an_alarm() -> None:
     github = GitHubDouble(MANAGED_LABELS, 0, "success", 202, status="in_progress")
-    await _service(github).evaluate_open(REPO)
-    assert github.merged == 2
-    # Token, list, two updates at 20 calls each. A third one would not fit.
-    assert github.calls == 1 + 1 + 2 * 20
-    assert 1 + github.calls + 20 > LIMIT
+    await _alarm(github)
+    assert github.merged == 1
+    # Token, list, one update at 20 calls: an alarm never evaluates a second one.
+    assert github.calls == 1 + 1 + 20
 
 
 async def test_only_a_check_left_running_costs_the_extra_call() -> None:
     github = GitHubDouble(MANAGED_LABELS, 0, "success", 202)
-    await _service(github).evaluate_open(REPO)
-    assert github.calls == 1 + 1 + 2 * 19
+    await _alarm(github)
+    assert github.calls == 1 + 1 + 19

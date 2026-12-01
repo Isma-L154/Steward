@@ -2,6 +2,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from steward.dependabot.reevaluation import EMPTY_TURN, Turn
 from steward.github.models import (
     MERGE_METHODS,
     BranchActivity,
@@ -156,6 +157,17 @@ class FakeMemory:
 
     async def remember(self, repo: RepoRef, number: int, head_sha: str) -> None:
         self.requested.add((repo.full_name, number, head_sha))
+
+
+@dataclass
+class FakeTurns:
+    turn: Turn = EMPTY_TURN
+
+    async def load(self) -> Turn:
+        return self.turn
+
+    async def save(self, turn: Turn) -> None:
+        self.turn = turn
 
 
 async def no_sleep(seconds: float) -> None:

@@ -280,24 +280,28 @@ async def test_major_into_another_base_is_only_labelled(base: str) -> None:
     assert github.writes == [("add_label", 7, "major-ready")]
 
 
-async def test_open_updates_are_all_evaluated() -> None:
-    github = FakeGitHub(open_numbers=[3, 5])
-    decisions = await _service(github).evaluate_open(REPO)
-    # Each is read again right before approving.
-    assert github.read_numbers == [3, 3, 5, 5]
-    assert [d.kind for d in decisions] == [Kind.MERGE, Kind.MERGE]
+async def test_only_what_github_accepted_is_a_move() -> None:
+    merges, refused = FakeGitHub(), FakeGitHub(merge_succeeds=False)
+    assert (await _service(merges).attempt(REPO, 7)).moved is True
+    assert (await _service(refused).attempt(REPO, 7)).moved is False
+    for result, moved in (
+        (BranchUpdate.UPDATED, True),
+        (BranchUpdate.NOT_NOW, False),
+        (BranchUpdate.FORBIDDEN, False),
+    ):
+        github = FakeGitHub(behind=1, update_result=result)
+        assert (await _service(github).attempt(REPO, 7)).moved is moved
 
 
-async def test_at_most_two_open_updates_are_evaluated_per_push() -> None:
-    github = FakeGitHub(open_numbers=[1, 2, 3, 4, 5, 6])
-    assert len(await _service(github).evaluate_open(REPO)) == 2
-    assert github.read_numbers == [1, 1, 2, 2]
-
-
-async def test_no_open_updates_evaluates_nothing() -> None:
-    github = FakeGitHub(open_numbers=[])
-    assert await _service(github).evaluate_open(REPO) == []
-    assert github.writes == []
+async def test_what_is_not_merged_or_updated_is_not_a_move() -> None:
+    for github in (
+        FakeGitHub(commits=[major_commit()]),
+        FakeGitHub(checks=[]),
+        FakeGitHub(pr=dependabot_pr(author="someone")),
+        FakeGitHub(methods=[]),
+        FakeGitHub(pr_once_judged=dependabot_pr(base_ref="other")),
+    ):
+        assert (await _service(github).attempt(REPO, 7)).moved is False
 
 
 async def test_nothing_stands_between_the_last_read_and_the_approval() -> None:
