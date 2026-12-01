@@ -49,6 +49,10 @@ async def test_one_step_evaluates_one_update() -> None:
     assert read == [3]
 
 
+async def test_the_last_update_of_a_turn_ends_it() -> None:
+    assert await _reevaluation([3], _evaluator([])).step(REPO, pushed=True) is False
+
+
 async def test_a_push_goes_past_every_update_that_cannot_move() -> None:
     read: list[int] = []
     await _push(_reevaluation([9, 8, 7, 1], _evaluator(read)))
