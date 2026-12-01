@@ -35,6 +35,7 @@ class DependabotService:
     ) -> None:
         self._github = github
         self._memory = memory
+        self._own_login = own_login
         self._sleep = sleep
         # Updating a branch adds a merge commit authored and pushed by this App's own bot.
         self._trusted_authors = frozenset({DEPENDABOT_LOGIN, own_login})
@@ -79,6 +80,7 @@ class DependabotService:
             mergeable=pr.mergeable,
             behind_by=await self._github.behind_by(repo, pr.base_ref, pr.head_sha),
             branch_update_requested=await self._memory.was_requested(repo, pr.number, pr.head_sha),
+            updated_by_steward=any(commit.author == self._own_login for commit in commits),
         )
 
     async def _apply(

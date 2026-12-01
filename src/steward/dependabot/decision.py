@@ -36,6 +36,7 @@ class Facts:
     mergeable: bool | None
     behind_by: int
     branch_update_requested: bool
+    updated_by_steward: bool
 
 
 _NOTHING = Decision(Kind.NOTHING)
@@ -63,6 +64,10 @@ def _decide_major(verdict: Verdict) -> Decision:
 def _decide_minor_or_patch(facts: Facts) -> Decision:
     if facts.verdict is Verdict.RED:
         return Decision(Kind.LABEL, UPDATE_BROKEN)
+    # Dependabot rebases a conflicting update by itself, but never one whose branch someone else
+    # pushed to, so after Steward's own branch update only the owner can move it.
+    if facts.mergeable is False and facts.updated_by_steward:
+        return Decision(Kind.LABEL, UPDATE_BLOCKED)
     # Without required checks nothing guarantees CI ran, so the App fails closed.
     if (
         facts.verdict is Verdict.PENDING
