@@ -87,7 +87,7 @@ class Default(WorkerEntrypoint):
             return await self._uninstall(config, removal)
         if not pull_requests and not pushes:
             return json_response({"queued": 0}, HTTPStatus.ACCEPTED)
-        # Awaited too, so GitHub's delivery log shows how it ended. It can outlast GitHub's
+        # Awaited too, so an uncaught failure is still answered as one. It can outlast GitHub's
         # 10-second timeout.
         return await finish_even_if_the_client_leaves(self.ctx, self._run(pull_requests, pushes))
 
