@@ -2,6 +2,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from steward.dependabot.reevaluation import EMPTY_TURN, Turn
 from steward.github.models import (
     MERGE_METHODS,
     BranchActivity,
@@ -90,6 +91,7 @@ class FakeGitHub:
     writes_at_last_read: int = 0
     open_numbers: Sequence[int] = ()
     read_numbers: list[int] = field(default_factory=list)
+    label_error: Exception | None = None
 
     async def pull_request(self, repo: RepoRef, number: int) -> PullRequest:
         self.pull_request_reads += 1
@@ -138,6 +140,8 @@ class FakeGitHub:
         self.writes.append(("add_label", number, label))
 
     async def remove_label(self, repo: RepoRef, number: int, label: str) -> None:
+        if self.label_error is not None:
+            raise self.label_error
         self.writes.append(("remove_label", number, label))
 
     async def update_branch(
@@ -156,6 +160,17 @@ class FakeMemory:
 
     async def remember(self, repo: RepoRef, number: int, head_sha: str) -> None:
         self.requested.add((repo.full_name, number, head_sha))
+
+
+@dataclass
+class FakeTurns:
+    turn: Turn = EMPTY_TURN
+
+    async def load(self) -> Turn:
+        return self.turn
+
+    async def save(self, turn: Turn) -> None:
+        self.turn = turn
 
 
 async def no_sleep(seconds: float) -> None:

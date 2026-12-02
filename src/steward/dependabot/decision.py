@@ -26,6 +26,13 @@ class Decision:
 
 
 @dataclass(frozen=True)
+class Attempt:
+    decision: Decision
+    # GitHub accepted a merge or a branch update, so CI runs again somewhere.
+    moved: bool
+
+
+@dataclass(frozen=True)
 class Facts:
     authored_by_dependabot: bool
     pushes: PushTrust
