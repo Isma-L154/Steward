@@ -114,6 +114,9 @@ class DependabotService:
         result = await self._github.update_branch(repo, pr.number, pr.head_sha)
         if result is BranchUpdate.UPDATED:
             await self._memory.remember(repo, pr.number, pr.head_sha)
+            # Its checks were green. GitHub accepts the update before doing it and may still fail,
+            # so update-blocked stays until the update merges.
+            await self._remove_managed_labels(repo, pr, keep=UPDATE_BLOCKED)
         elif result is BranchUpdate.FORBIDDEN and UPDATE_BLOCKED not in pr.labels:
             await self._github.add_label(repo, pr.number, UPDATE_BLOCKED)
         return result is BranchUpdate.UPDATED
