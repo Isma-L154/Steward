@@ -8,6 +8,7 @@ from steward.dependabot.reevaluation import (
     MAX_MOVES_PER_PUSH,
     Reevaluation,
     Turn,
+    setup_retry_delay_ms,
     start_turn,
 )
 from steward.github.http import GitHubError
@@ -128,6 +129,29 @@ async def test_a_move_is_paid_from_the_turn() -> None:
     reevaluation = _reevaluation([2, 1], _evaluator(read, moves=frozenset({2})), turns)
     await reevaluation.step(REPO, pushed=True)
     assert turns.turn.moves == MAX_MOVES_PER_PUSH - 1
+
+
+async def test_any_error_in_one_update_goes_on_with_the_next() -> None:
+    read: list[int] = []
+
+    async def attempt(repo: RepoRef, number: int) -> bool:
+        read.append(number)
+        if number == 3:
+            raise KeyError("head")
+        return False
+
+    await _push(_reevaluation([3, 2, 1], attempt))
+    assert read == [3, 2, 1]
+
+
+def test_a_failed_start_is_retried_three_times_then_dropped() -> None:
+    assert [setup_retry_delay_ms(attempt) for attempt in range(5)] == [
+        30_000,
+        120_000,
+        480_000,
+        None,
+        None,
+    ]
 
 
 async def test_a_crash_moves_on_instead_of_repeating_the_update() -> None:

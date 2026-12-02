@@ -3,13 +3,13 @@ from dataclasses import dataclass, replace
 from typing import Protocol
 
 from steward.dependabot.ports import DependabotGitHub
-from steward.github.http import GitHubError
 from steward.github.models import RepoRef
 
-# Each move starts a CI run, and each evaluation costs about ten of the calls GitHub allows per
+# Each move starts a CI run, and each evaluation costs up to twenty of the calls GitHub allows per
 # hour: without both limits, every merge would move every open update again.
 MAX_MOVES_PER_PUSH = 2
 MAX_EVALUATIONS_PER_PUSH = 10
+_SETUP_RETRIES_MS = (30_000, 120_000, 480_000)
 
 
 @dataclass(frozen=True)
@@ -33,6 +33,11 @@ def start_turn(left: Sequence[int], open_numbers: Sequence[int]) -> Turn:
     waiting = [number for number in left if number in open_numbers]
     newcomers = [number for number in open_numbers if number not in waiting]
     return Turn((*waiting, *newcomers), MAX_EVALUATIONS_PER_PUSH, MAX_MOVES_PER_PUSH)
+
+
+def setup_retry_delay_ms(attempt: int) -> int | None:
+    """When to try again after a push whose turn could not start, or None to give it up."""
+    return _SETUP_RETRIES_MS[attempt] if attempt < len(_SETUP_RETRIES_MS) else None
 
 
 class Turns(Protocol):
@@ -67,8 +72,9 @@ class Reevaluation:
         await self._turns.save(turn)
         try:
             moved = await self._attempt(repo, number)
-        except GitHubError as error:
-            print(f"{repo.full_name}#{number}: {error}")
+        except Exception as error:
+            # One update that cannot be evaluated must not end the turn of the others.
+            print(f"{repo.full_name}#{number}: {error!r}")
             moved = False
         if moved:
             turn = replace(turn, moves=turn.moves - 1)

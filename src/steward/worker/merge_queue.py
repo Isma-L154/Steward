@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 from workers import DurableObject, Response
 
 from steward.config import Config, MissingConfig, load_config
-from steward.dependabot.reevaluation import Reevaluation
+from steward.dependabot.reevaluation import Reevaluation, setup_retry_delay_ms
 from steward.dependabot.service import DependabotService
 from steward.github.api import GitHubApi
 from steward.github.app_auth import InstallationTokens, bot_login
@@ -23,7 +23,9 @@ from steward.worker.webcrypto import WebCryptoSigner
 
 # What a push leaves for the alarm. The job stays: the alarm may run many times for one push.
 _JOB = "reevaluation:job"
+# A counter, so a push that arrives while the alarm runs is never taken for the one it handled.
 _PUSHED = "reevaluation:pushed"
+_RETRIES = "reevaluation:retries"
 
 
 def _now_ms() -> int:
@@ -59,7 +61,8 @@ class MergeQueue(DurableObject):
             return error_response("forbidden", HTTPStatus.FORBIDDEN)
         if path == "/evaluate-open":
             await self.ctx.storage.put(_JOB, json.dumps(job))
-            await self.ctx.storage.put(_PUSHED, True)
+            pushes = int(await self.ctx.storage.get(_PUSHED) or 0)
+            await self.ctx.storage.put(_PUSHED, pushes + 1)
             await self.ctx.storage.setAlarm(_now_ms())
             return json_response({"status": "scheduled"}, HTTPStatus.ACCEPTED)
         try:
@@ -90,9 +93,7 @@ class MergeQueue(DurableObject):
             print(f"{repo.full_name}: account not allowed")
             return
         async with self._lock:
-            # A push from here on sets the mark and the alarm again, and the list is read later.
-            pushed = bool(await self.ctx.storage.get(_PUSHED))
-            await self.ctx.storage.delete(_PUSHED)
+            pushes = await self.ctx.storage.get(_PUSHED)
             try:
                 service, client = await self._service(config, job["installation_id"])
 
@@ -103,14 +104,30 @@ class MergeQueue(DurableObject):
                     return result.moved
 
                 turns = DurableObjectTurns(self.ctx.storage)
-                goes_on = await Reevaluation(client, attempt, turns).step(repo, pushed)
+                goes_on = await Reevaluation(client, attempt, turns).step(repo, bool(pushes))
             except Exception as error:
-                # Uncaught it would restart the object, and drop the evaluations waiting for the
-                # lock. Not retried: the next push lists the open updates again.
+                # Uncaught it would restart the object and drop the evaluations waiting for the
+                # lock, so the alarm retries by itself.
                 print(f"{repo.full_name}#open: {error!r}")
+                await self._retry_later(pushes)
                 return
+            if pushes and await self.ctx.storage.get(_PUSHED) == pushes:
+                await self.ctx.storage.delete(_PUSHED)
+            await self.ctx.storage.delete(_RETRIES)
             if goes_on:
                 await self.ctx.storage.setAlarm(_now_ms())
+
+    async def _retry_later(self, pushes: Any) -> None:
+        retries = int(await self.ctx.storage.get(_RETRIES) or 0)
+        delay = setup_retry_delay_ms(retries)
+        if delay is None:
+            # Given up: the next push lists the open updates again.
+            if pushes and await self.ctx.storage.get(_PUSHED) == pushes:
+                await self.ctx.storage.delete(_PUSHED)
+            await self.ctx.storage.delete(_RETRIES)
+            return
+        await self.ctx.storage.put(_RETRIES, retries + 1)
+        await self.ctx.storage.setAlarm(_now_ms() + delay)
 
     async def _service(
         self, config: Config, installation_id: int
