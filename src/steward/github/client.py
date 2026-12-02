@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
@@ -43,16 +43,26 @@ _STATUS_STATES = {
 
 
 def _left_running(run: dict[str, Any]) -> bool:
-    """GitHub sometimes leaves a check that passed marked as running, for good."""
-    return run["status"] == "in_progress" and run["conclusion"] in _PASSING_CONCLUSIONS
+    """GitHub sometimes leaves a check that already has its result marked as running, for good."""
+    return run["status"] == "in_progress" and run["conclusion"] is not None
 
 
-def _check_run_state(run: dict[str, Any], passed_suites: frozenset[int]) -> CheckState:
-    if _left_running(run) and (run.get("check_suite") or {}).get("id") in passed_suites:
-        return CheckState.SUCCESS
+def _passes(conclusion: str) -> bool:
+    return conclusion in _PASSING_CONCLUSIONS
+
+
+def _check_run_state(run: dict[str, Any], finished_suites: Mapping[int, str]) -> CheckState:
+    if _left_running(run):
+        # Its result counts only when its own suite finished the same way.
+        suite_id = (run.get("check_suite") or {}).get("id")
+        suite = finished_suites.get(suite_id) if isinstance(suite_id, int) else None
+        passed = _passes(run["conclusion"])
+        if suite is not None and _passes(suite) == passed:
+            return CheckState.SUCCESS if passed else CheckState.FAILURE
+        return CheckState.PENDING
     if run["status"] != "completed":
         return CheckState.PENDING
-    return CheckState.SUCCESS if run["conclusion"] in _PASSING_CONCLUSIONS else CheckState.FAILURE
+    return CheckState.SUCCESS if _passes(run["conclusion"]) else CheckState.FAILURE
 
 
 def _allowed_merge_methods(rules: Sequence[dict[str, Any]]) -> frozenset[MergeMethod]:
@@ -151,25 +161,32 @@ class GitHubClient:
         ]
         left = [run for run in runs["check_runs"] if _left_running(run)]
         others = [run for run in runs["check_runs"] if not _left_running(run)]
-        passed: frozenset[int] = frozenset()
-        # Asked only when it can turn the verdict green: a failed call must not hide a red check.
-        if left and all(
-            state is CheckState.SUCCESS
-            for state in [_check_run_state(run, passed) for run in others]
-            + [result.state for result in reported]
+        finished: dict[int, str] = {}
+        known = [_check_run_state(run, finished) for run in others] + [
+            result.state for result in reported
+        ]
+        # Asked only when it can change the verdict: never once another check already failed, so a
+        # failed call cannot hide a red check.
+        if (
+            left
+            and CheckState.FAILURE not in known
+            and (
+                any(not _passes(run["conclusion"]) for run in left)
+                or all(state is CheckState.SUCCESS for state in known)
+            )
         ):
-            passed = await self._passed_suites(repo, sha)
+            finished = await self._finished_suites(repo, sha)
         return [
-            CheckResult(run["name"], _check_run_state(run, passed)) for run in runs["check_runs"]
+            CheckResult(run["name"], _check_run_state(run, finished)) for run in runs["check_runs"]
         ] + reported
 
-    async def _passed_suites(self, repo: RepoRef, sha: str) -> frozenset[int]:
+    async def _finished_suites(self, repo: RepoRef, sha: str) -> dict[int, str]:
         data = await self._api.get(f"/repos/{repo.full_name}/commits/{sha}/check-suites{_PAGE}")
-        return frozenset(
-            suite["id"]
+        return {
+            suite["id"]: suite["conclusion"]
             for suite in data["check_suites"]
-            if suite["status"] == "completed" and suite["conclusion"] in _PASSING_CONCLUSIONS
-        )
+            if suite["status"] == "completed" and suite["conclusion"] is not None
+        }
 
     async def behind_by(self, repo: RepoRef, base_ref: str, head_sha: str) -> int:
         data = await self._api.get(
