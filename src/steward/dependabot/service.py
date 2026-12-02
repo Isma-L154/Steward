@@ -93,6 +93,8 @@ class DependabotService:
         elif decision.kind is Kind.MERGE:
             outcome = await self._merge(repo, pr, rules)
             print(f"{repo.full_name}#{pr.number}: merge {outcome}")
+        elif decision.clears_labels:
+            await self._remove_managed_labels(repo, pr, keep=None)
         elif decision.kind is Kind.UPDATE_BRANCH:
             await self._update_branch(repo, pr)
 
@@ -116,8 +118,9 @@ class DependabotService:
         result = await self._github.update_branch(repo, pr.number, pr.head_sha)
         if result is BranchUpdate.UPDATED:
             await self._memory.remember(repo, pr.number, pr.head_sha)
-            # Green and movable again: whatever a label said about it is no longer true.
-            await self._remove_managed_labels(repo, pr, keep=None)
+            # Its checks were green. GitHub accepts the update before doing it, so whatever
+            # blocked it may still hold until a later evaluation sees it move.
+            await self._remove_managed_labels(repo, pr, keep=UPDATE_BLOCKED)
         elif result is BranchUpdate.FORBIDDEN and UPDATE_BLOCKED not in pr.labels:
             await self._github.add_label(repo, pr.number, UPDATE_BLOCKED)
 

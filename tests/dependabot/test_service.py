@@ -198,15 +198,33 @@ async def test_a_conflict_on_dependabots_own_branch_is_left_to_dependabot() -> N
     assert github.writes == []
 
 
-async def test_an_accepted_branch_update_clears_the_labels_it_made_stale() -> None:
+async def test_an_accepted_branch_update_clears_update_broken_only() -> None:
+    # GitHub accepts it before doing it, and may still fail: whatever blocked it may still hold.
     labels = frozenset({"update-blocked", "update-broken", "dependencies"})
     github = FakeGitHub(pr=dependabot_pr(labels=labels), behind=1)
     await _service(github).evaluate(REPO, 7)
     assert github.writes == [
         ("update_branch", 7, "abc"),
+        ("remove_label", 7, "update-broken"),
+    ]
+
+
+async def test_an_update_that_can_move_again_loses_its_stale_labels() -> None:
+    labels = frozenset({"update-blocked", "update-broken"})
+    github = FakeGitHub(pr=dependabot_pr(labels=labels), checks=[])
+    await _service(github).evaluate(REPO, 7)
+    assert github.writes == [
         ("remove_label", 7, "update-blocked"),
         ("remove_label", 7, "update-broken"),
     ]
+
+
+async def test_an_update_waiting_for_its_branch_update_keeps_its_labels() -> None:
+    labels = frozenset({"update-blocked"})
+    memory = FakeMemory({(REPO.full_name, 7, "abc")})
+    github = FakeGitHub(pr=dependabot_pr(labels=labels), behind=1, checks=[])
+    await _service(github, memory).evaluate(REPO, 7)
+    assert github.writes == []
 
 
 @pytest.mark.parametrize("result", [BranchUpdate.NOT_NOW, BranchUpdate.FORBIDDEN])
