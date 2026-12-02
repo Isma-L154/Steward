@@ -23,8 +23,6 @@ class Kind(StrEnum):
 class Decision:
     kind: Kind
     label: str | None = None
-    # Nothing blocks the update any more, so any managed label on it is out of date.
-    clears_labels: bool = False
 
 
 @dataclass(frozen=True)
@@ -70,12 +68,6 @@ def _decide_minor_or_patch(facts: Facts) -> Decision:
     # pushed to, so after Steward's own branch update only the owner can move it.
     if facts.mergeable is False and facts.updated_by_steward:
         return Decision(Kind.LABEL, UPDATE_BLOCKED)
-    if (
-        facts.verdict is Verdict.PENDING
-        and facts.mergeable is True
-        and not facts.branch_update_requested
-    ):
-        return Decision(Kind.NOTHING, clears_labels=True)
     # Without required checks nothing guarantees CI ran, so the App fails closed.
     if (
         facts.verdict is Verdict.PENDING

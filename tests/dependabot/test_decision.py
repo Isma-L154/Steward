@@ -69,22 +69,8 @@ def test_red_minor_is_labelled_broken() -> None:
     assert decide(replace(MERGEABLE, verdict=Verdict.RED)) == Decision(Kind.LABEL, UPDATE_BROKEN)
 
 
-def test_pending_minor_does_nothing_but_clear_stale_labels() -> None:
-    cleared = Decision(Kind.NOTHING, clears_labels=True)
-    assert decide(replace(MERGEABLE, verdict=Verdict.PENDING)) == cleared
-
-
-@pytest.mark.parametrize(
-    "facts",
-    [
-        replace(MERGEABLE, verdict=Verdict.PENDING, mergeable=None),
-        replace(MERGEABLE, verdict=Verdict.PENDING, branch_update_requested=True, behind_by=1),
-        replace(MERGEABLE, verdict=Verdict.PENDING, update_type=UpdateType.MAJOR),
-        replace(MERGEABLE, verdict=Verdict.PENDING, pushes=PushTrust.UNKNOWN),
-    ],
-)
-def test_labels_are_kept_while_something_may_still_block(facts: Facts) -> None:
-    assert decide(facts).clears_labels is False
+def test_pending_minor_does_nothing() -> None:
+    assert decide(replace(MERGEABLE, verdict=Verdict.PENDING)) == NOTHING
 
 
 def test_no_required_checks_does_nothing() -> None:
@@ -169,31 +155,6 @@ def test_merge_only_for_green_dependabot_minor_or_patch_with_required_checks(
         assert facts.has_required_checks
         assert facts.mergeable is True
         assert facts.behind_by == 0
-
-
-@given(
-    st.builds(
-        Facts,
-        authored_by_dependabot=st.booleans(),
-        pushes=st.sampled_from(PushTrust),
-        open=st.booleans(),
-        update_type=st.sampled_from(UpdateType),
-        verdict=st.sampled_from(Verdict),
-        has_required_checks=st.booleans(),
-        mergeable=st.none() | st.booleans(),
-        behind_by=st.integers(min_value=0, max_value=50),
-        branch_update_requested=st.booleans(),
-        updated_by_steward=st.booleans(),
-    )
-)
-def test_labels_are_cleared_only_for_a_trusted_movable_update(facts: Facts) -> None:
-    if decide(facts).clears_labels:
-        assert decide(facts).kind is Kind.NOTHING
-        assert facts.update_type is not UpdateType.MAJOR
-        assert facts.pushes is PushTrust.TRUSTED
-        assert facts.mergeable is True
-        assert facts.verdict is Verdict.PENDING
-        assert not facts.branch_update_requested
 
 
 @pytest.mark.parametrize("update_type", list(UpdateType))

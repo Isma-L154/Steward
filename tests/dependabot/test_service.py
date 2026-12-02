@@ -209,24 +209,6 @@ async def test_an_accepted_branch_update_clears_update_broken_only() -> None:
     ]
 
 
-async def test_an_update_that_can_move_again_loses_its_stale_labels() -> None:
-    labels = frozenset({"update-blocked", "update-broken"})
-    github = FakeGitHub(pr=dependabot_pr(labels=labels), checks=[])
-    await _service(github).evaluate(REPO, 7)
-    assert github.writes == [
-        ("remove_label", 7, "update-blocked"),
-        ("remove_label", 7, "update-broken"),
-    ]
-
-
-async def test_an_update_waiting_for_its_branch_update_keeps_its_labels() -> None:
-    labels = frozenset({"update-blocked"})
-    memory = FakeMemory({(REPO.full_name, 7, "abc")})
-    github = FakeGitHub(pr=dependabot_pr(labels=labels), behind=1, checks=[])
-    await _service(github, memory).evaluate(REPO, 7)
-    assert github.writes == []
-
-
 @pytest.mark.parametrize("result", [BranchUpdate.NOT_NOW, BranchUpdate.FORBIDDEN])
 async def test_a_refused_branch_update_keeps_the_labels(result: BranchUpdate) -> None:
     labels = frozenset({"update-blocked", "update-broken"})
