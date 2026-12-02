@@ -154,18 +154,22 @@ def test_a_failed_start_is_retried_three_times_then_dropped() -> None:
     ]
 
 
+class Killed(BaseException):
+    """The runtime ending the isolate: nothing in Steward can catch it."""
+
+
 async def test_a_crash_moves_on_instead_of_repeating_the_update() -> None:
     turns, read = FakeTurns(), []
 
     async def crash(repo: RepoRef, number: int) -> bool:
         read.append(number)
-        raise RuntimeError("killed")
+        raise Killed
 
     reevaluation = _reevaluation([2, 1], crash, turns)
     for pushed in (True, False):
         try:
             await reevaluation.step(REPO, pushed=pushed)
-        except RuntimeError:
+        except Killed:
             continue
     assert read == [2, 1]
 
