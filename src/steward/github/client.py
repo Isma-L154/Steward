@@ -62,7 +62,7 @@ def _check_run_state(run: dict[str, Any], finished_suites: Mapping[int, str]) ->
         return CheckState.PENDING
     if run["status"] != "completed":
         return CheckState.PENDING
-    return CheckState.SUCCESS if run["conclusion"] in _PASSING_CONCLUSIONS else CheckState.FAILURE
+    return CheckState.SUCCESS if _passes(run["conclusion"]) else CheckState.FAILURE
 
 
 def _allowed_merge_methods(rules: Sequence[dict[str, Any]]) -> frozenset[MergeMethod]:
