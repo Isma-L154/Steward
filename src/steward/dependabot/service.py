@@ -13,6 +13,7 @@ from steward.dependabot.ports import BranchUpdateMemory, DependabotGitHub
 from steward.dependabot.pushes import push_trust
 from steward.dependabot.update_type import UpdateType, classify
 from steward.dependabot.verdict import ci_verdict
+from steward.github.http import GitHubError
 from steward.github.models import DEPENDABOT_LOGIN, BranchRules, BranchUpdate, PullRequest, RepoRef
 
 _MERGEABLE_REREADS = 3
@@ -115,8 +116,12 @@ class DependabotService:
         if result is BranchUpdate.UPDATED:
             await self._memory.remember(repo, pr.number, pr.head_sha)
             # Its checks were green. GitHub accepts the update before doing it and may still fail,
-            # so update-blocked stays until the update merges.
-            await self._remove_managed_labels(repo, pr, keep=UPDATE_BLOCKED)
+            # so update-blocked stays until the update merges. The update moved whatever happens
+            # to the labels, and a push must count it.
+            try:
+                await self._remove_managed_labels(repo, pr, keep=UPDATE_BLOCKED)
+            except GitHubError as error:
+                print(f"{repo.full_name}#{pr.number}: {error}")
         elif result is BranchUpdate.FORBIDDEN and UPDATE_BLOCKED not in pr.labels:
             await self._github.add_label(repo, pr.number, UPDATE_BLOCKED)
         return result is BranchUpdate.UPDATED

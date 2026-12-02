@@ -5,6 +5,7 @@ import pytest
 
 from steward.dependabot.decision import Decision, Kind
 from steward.dependabot.service import DependabotService
+from steward.github.http import GitHubError
 from steward.github.models import BranchActivity, BranchPush, BranchUpdate, Commit, MergeMethod
 from tests.dependabot.fakes import (
     DEPENDABOT,
@@ -207,6 +208,12 @@ async def test_an_accepted_branch_update_clears_update_broken_only() -> None:
         ("update_branch", 7, "abc"),
         ("remove_label", 7, "update-broken"),
     ]
+
+
+async def test_a_branch_update_moved_even_if_its_labels_cannot_be_removed() -> None:
+    github = FakeGitHub(pr=dependabot_pr(labels=frozenset({"update-broken"})), behind=1)
+    github.label_error = GitHubError(502, "/labels")
+    assert (await _service(github).attempt(REPO, 7)).moved is True
 
 
 @pytest.mark.parametrize("result", [BranchUpdate.NOT_NOW, BranchUpdate.FORBIDDEN])

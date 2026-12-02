@@ -105,6 +105,22 @@ async def test_a_push_that_finds_nothing_open_forgets_who_was_waiting() -> None:
     assert read == []
 
 
+async def test_a_push_is_handled_once_its_turn_is_stored() -> None:
+    turns, events = FakeTurns(), list[tuple[str, object]]()
+
+    async def started() -> None:
+        events.append(("started", turns.turn.remaining))
+
+    async def attempt(repo: RepoRef, number: int) -> bool:
+        events.append(("attempt", number))
+        return False
+
+    reevaluation = _reevaluation([2, 1], attempt, turns)
+    await reevaluation.step(REPO, pushed=True, started=started)
+    await reevaluation.step(REPO, pushed=False, started=started)
+    assert events == [("started", (2, 1)), ("attempt", 2), ("attempt", 1)]
+
+
 async def test_a_failed_call_goes_on_with_the_next_update() -> None:
     read: list[int] = []
     await _push(_reevaluation([3, 2, 1], _evaluator(read, fails=frozenset({3, 2}))))

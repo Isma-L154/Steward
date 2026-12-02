@@ -64,7 +64,7 @@ class MergeQueue(DurableObject):
             return json_response({"status": "scheduled"}, HTTPStatus.ACCEPTED)
         try:
             async with self._lock:
-                service, _ = await self._service(config, job["installation_id"])
+                service, _, _ = await self._service(config, job["installation_id"])
                 decision = await service.evaluate(repo, job["number"])
         except GitHubError as error:
             print(f"{repo.full_name}#{job['number']}: {error}")
@@ -91,12 +91,11 @@ class MergeQueue(DurableObject):
             return
         async with self._lock:
             marks = PushMarks(self.ctx.storage)
-            seen = await marks.seen()
+            owed = await marks.owed()
             try:
-                service, client = await self._service(config, job["installation_id"])
+                service, client, tokens = await self._service(config, job["installation_id"])
                 # Here, not inside the first evaluation, so a token GitHub refuses is retried.
-                if self._tokens is not None:
-                    await self._tokens.token(job["installation_id"])
+                await tokens.token(job["installation_id"])
 
                 async def attempt(repo: RepoRef, number: int) -> bool:
                     result = await service.attempt(repo, number)
@@ -105,22 +104,24 @@ class MergeQueue(DurableObject):
                     return result.moved
 
                 turns = DurableObjectTurns(self.ctx.storage)
-                goes_on = await Reevaluation(client, attempt, turns).step(repo, seen is not None)
+                goes_on = await Reevaluation(client, attempt, turns).step(
+                    repo, owed is not None, lambda: marks.handled(owed)
+                )
             except Exception as error:
                 # Uncaught it would restart the object and drop the evaluations waiting for the
                 # lock, so the alarm retries by itself.
                 print(f"{repo.full_name}#open: {error!r}")
-                when = await marks.failed(seen, _now_ms())
+                when = await marks.failed(owed, _now_ms())
                 if when is not None:
                     await self.ctx.storage.setAlarm(when)
                 return
-            await marks.started(seen)
+            await marks.handled(owed)
             if goes_on:
                 await self.ctx.storage.setAlarm(_now_ms())
 
     async def _service(
         self, config: Config, installation_id: int
-    ) -> tuple[DependabotService, GitHubClient]:
+    ) -> tuple[DependabotService, GitHubClient, InstallationTokens]:
         signer = WebCryptoSigner(config.private_key_pkcs8)
         if self._tokens is None:
             self._tokens = InstallationTokens(self._http, config.app_id, signer, time.time)
@@ -128,4 +129,5 @@ class MergeQueue(DurableObject):
             self._own_login = await bot_login(self._http, config.app_id, signer, int(time.time()))
         client = GitHubClient(GitHubApi(self._http, self._tokens, installation_id))
         memory = DurableObjectBranchUpdateMemory(self.ctx.storage)
-        return DependabotService(client, memory, asyncio.sleep, self._own_login), client
+        service = DependabotService(client, memory, asyncio.sleep, self._own_login)
+        return service, client, self._tokens

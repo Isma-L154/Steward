@@ -40,6 +40,10 @@ def setup_retry_delay_ms(attempt: int) -> int | None:
     return _SETUP_RETRIES_MS[attempt] if attempt < len(_SETUP_RETRIES_MS) else None
 
 
+async def _nothing() -> None:
+    return None
+
+
 class Turns(Protocol):
     async def load(self) -> Turn: ...
     async def save(self, turn: Turn) -> None: ...
@@ -58,11 +62,19 @@ class Reevaluation:
         self._attempt = attempt
         self._turns = turns
 
-    async def step(self, repo: RepoRef, pushed: bool) -> bool:
-        """Evaluates one update and tells whether the turn goes on."""
+    async def step(
+        self,
+        repo: RepoRef,
+        pushed: bool,
+        started: Callable[[], Awaitable[None]] = _nothing,
+    ) -> bool:
+        """Evaluates one update and tells whether the turn goes on. `started` runs once the turn of
+        a push is stored: from then on a failure goes on with that turn instead of starting over."""
         turn = await self._turns.load()
         if pushed:
             turn = start_turn(turn.remaining, await self._github.open_dependabot_prs(repo))
+            await self._turns.save(turn)
+            await started()
         if not turn.goes_on:
             await self._turns.save(turn)
             return False
